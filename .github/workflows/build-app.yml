@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Prepare Web Files and Capacitor with Live GitHub Pages Sync
+      - name: Prepare Web Files and Capacitor Direct to OptikLink HTTP
         run: |
           rm -f package.json package-lock.json
           mkdir -p www
@@ -36,7 +36,7 @@ jobs:
             "appName": "Zenon WA",
             "webDir": "www",
             "server": {
-              "url": "https://zenon90.github.io/ze-wa-app/",
+              "url": "http://93.177.64.145:6250",
               "cleartext": true
             }
           }
