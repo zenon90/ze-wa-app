@@ -3,19 +3,19 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const pino = require('pino');
+const fs = require('fs');
 const path = require('path');
 const {
     default: makeWASocket,
     useMultiFileAuthState,
     DisconnectReason,
-    fetchLatestBaileysVersion
+    fetchLatestBaileysVersion,
+    Browsers
 } = require('@whiskeysockets/baileys');
 
 const app = express();
 app.use(cors());
 app.use(express.json());
-
-// تقديم ملفات الواجهة مباشرة من سيرفر OptikLink عبر HTTP لتفادي حظر Mixed Content
 app.use(express.static(__dirname));
 
 const server = http.createServer(app);
@@ -23,15 +23,32 @@ const io = new Server(server, {
     cors: { origin: "*", methods: ["GET", "POST"] }
 });
 
-let sock;
+let sock = null;
 let connectionStatus = 'disconnected';
 let chatsStore = {};
 let contactsStore = {};
 let statusUpdates = [];
 let callsLog = [];
+let isConnecting = false;
 
-async function connectToWhatsApp(phoneNumber = null) {
-    const { state, saveCreds } = await useMultiFileAuthState('auth_info_zenon');
+async function connectToWhatsApp(phoneNumber = null, forceReset = false) {
+    if (isConnecting && !forceReset) return;
+    isConnecting = true;
+
+    const authFolder = path.join(__dirname, 'auth_info_zenon');
+    if (forceReset && fs.existsSync(authFolder)) {
+        fs.rmSync(authFolder, { recursive: true, force: true });
+    }
+
+    if (sock) {
+        try {
+            sock.ev.removeAllListeners();
+            sock.ws.close();
+        } catch (e) {}
+        sock = null;
+    }
+
+    const { state, saveCreds } = await useMultiFileAuthState(authFolder);
     const { version } = await fetchLatestBaileysVersion();
 
     sock = makeWASocket({
@@ -39,8 +56,11 @@ async function connectToWhatsApp(phoneNumber = null) {
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
         auth: state,
-        browser: ['Zenon WA', 'Chrome', '122.0.0'],
-        syncFullHistory: true
+        browser: Browsers.ubuntu('Chrome'),
+        syncFullHistory: true,
+        connectTimeoutMs: 60000,
+        defaultQueryTimeoutMs: 0,
+        keepAliveIntervalMs: 10000
     });
 
     if (phoneNumber && !sock.authState.creds.registered) {
@@ -50,9 +70,9 @@ async function connectToWhatsApp(phoneNumber = null) {
                 const code = await sock.requestPairingCode(cleanNumber);
                 io.emit('pairing-code', code);
             } catch (err) {
-                io.emit('error', 'فشل استخراج كود الربط، تأكد من الرقم مع رمز الدولة');
+                io.emit('error', 'فشل استخراج كود الربط: ' + err.message);
             }
-        }, 3000);
+        }, 4000);
     }
 
     sock.ev.on('creds.update', saveCreds);
@@ -60,11 +80,16 @@ async function connectToWhatsApp(phoneNumber = null) {
     sock.ev.on('connection.update', (update) => {
         const { connection, lastDisconnect } = update;
         if (connection === 'close') {
+            isConnecting = false;
             connectionStatus = 'disconnected';
             io.emit('status', 'disconnected');
-            const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-            if (shouldReconnect) connectToWhatsApp();
+            const statusCode = lastDisconnect?.error?.output?.statusCode;
+            const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+            if (shouldReconnect && sock?.authState?.creds?.registered) {
+                setTimeout(() => connectToWhatsApp(), 3000);
+            }
         } else if (connection === 'open') {
+            isConnecting = false;
             connectionStatus = 'connected';
             io.emit('status', 'connected');
             syncAllToClients();
@@ -267,7 +292,8 @@ io.on('connection', (socket) => {
     });
 
     socket.on('request-pairing', (phone) => {
-        connectToWhatsApp(phone);
+        // مسح الجلسة غير المكتملة وإعادة التهيئة لضمان قبول الكود من واتساب
+        connectToWhatsApp(phone, true);
     });
 
     socket.on('mark-read', (jid) => {
@@ -357,7 +383,11 @@ io.on('connection', (socket) => {
     });
 });
 
-connectToWhatsApp();
+// بدء الاتصال فقط إذا كانت هناك جلسة مسجلة مسبقاً، وإلا انتظار طلب كود الربط
+const initialAuth = path.join(__dirname, 'auth_info_zenon', 'creds.json');
+if (fs.existsSync(initialAuth)) {
+    connectToWhatsApp();
+}
 
 const PORT = process.env.SERVER_PORT || process.env.PORT || 3000;
 server.listen(PORT, '0.0.0.0', () => console.log(`Server running on port ${PORT}`));
