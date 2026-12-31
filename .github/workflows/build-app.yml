@@ -12,11 +12,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java JDK 17
+      - name: Setup Java JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -25,6 +25,7 @@ jobs:
 
       - name: Prepare Web Files and Capacitor
         run: |
+          rm -f package.json package-lock.json
           mkdir -p www
           cp index.html style.css app.js manifest.json sw.js www/ 2>/dev/null || true
           npm init -y
