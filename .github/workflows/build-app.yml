@@ -27,11 +27,18 @@ jobs:
         run: |
           rm -f package.json package-lock.json
           mkdir -p www
-          cp index.html style.css app.js manifest.json sw.js www/ 2>/dev/null || true
+          cp index.html style.css app.js manifest.json sw.js icon.png start.png www/ 2>/dev/null || true
           npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
           npx cap init "Zenon WA" "com.zenon.whatsapp" --web-dir=www
           npx cap add android
+
+      - name: Generate App Icon and Splash Screen
+        run: |
+          mkdir -p assets
+          if [ -f "icon.png" ]; then cp icon.png assets/icon.png; fi
+          if [ -f "start.png" ]; then cp start.png assets/splash.png; fi
+          npx capacitor-assets generate --android || true
 
       - name: Allow Cleartext HTTP Traffic in Android
         run: |
