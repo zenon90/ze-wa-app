@@ -29,7 +29,7 @@ jobs:
           mkdir -p www
           cp index.html style.css app.js manifest.json sw.js icon.png start.png www/ 2>/dev/null || true
           npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app @capacitor/assets
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6 @capacitor/assets
           cat << 'EOF' > capacitor.config.json
           {
             "appId": "com.zenon.whatsapp",
