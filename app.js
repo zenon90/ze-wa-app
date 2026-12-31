@@ -13,7 +13,6 @@ const settingsModal = document.getElementById('settingsModal');
 const newChatModal = document.getElementById('newChatModal');
 const chatScreen = document.getElementById('chatScreen');
 
-// 1. إدارة زر الرجوع في الهاتف (History API + Capacitor Back Button)
 function pushNavState(stateName) {
     history.pushState({ view: stateName }, '', '#' + stateName);
 }
@@ -53,7 +52,7 @@ if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App
     });
 }
 
-// 2. السحب للتحديث (Pull to Refresh)
+// السحب للتحديث
 let touchStartY = 0;
 let isPulling = false;
 const pullIndicator = document.createElement('div');
@@ -99,7 +98,7 @@ document.addEventListener('touchend', (e) => {
     }
 });
 
-// 3. تطبيق الخلفية المحفوظة على الشاشة الرئيسية للمحادثات وداخل الدردشة
+// الخلفية المخصصة
 function applySavedWallpaper() {
     const savedWallpaper = localStorage.getItem('zenon_wa_wallpaper');
     if (savedWallpaper) {
@@ -118,7 +117,6 @@ function applySavedWallpaper() {
 }
 applySavedWallpaper();
 
-// التنقل بين التبويبات السفلية
 document.querySelectorAll('.nav-item').forEach(btn => {
     btn.onclick = () => {
         if (btn.dataset.tab !== 'tab-chats') {
@@ -132,7 +130,6 @@ document.querySelectorAll('.nav-item').forEach(btn => {
     };
 });
 
-// فلاتر الدردشات
 document.querySelectorAll('.pill').forEach(pill => {
     pill.onclick = () => {
         document.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
@@ -144,7 +141,6 @@ document.querySelectorAll('.pill').forEach(pill => {
 
 searchInput.oninput = () => renderChats();
 
-// تغيير خلفية المحادثات
 const wallpaperFileInput = document.getElementById('wallpaperFileInput');
 function triggerWallpaperPicker() {
     wallpaperFileInput.click();
@@ -168,8 +164,12 @@ wallpaperFileInput.onchange = (e) => {
     reader.readAsDataURL(file);
 };
 
-// أدوات الأعمال السريعة
 document.getElementById('toolQuickBtnMsg').onclick = () => {
+    pushNavState('new-chat');
+    newChatModal.classList.add('open');
+    document.getElementById('extraComposer').style.display = 'block';
+};
+document.getElementById('toolScheduleMsg').onclick = () => {
     pushNavState('new-chat');
     newChatModal.classList.add('open');
     document.getElementById('extraComposer').style.display = 'block';
@@ -181,7 +181,6 @@ document.getElementById('toolEphemeralMsg').onclick = () => {
     document.getElementById('ephemeralSelect').value = '60';
 };
 
-// النوافذ المنبثقة
 document.getElementById('openSettingsBtn').onclick = () => {
     pushNavState('settings');
     settingsModal.classList.add('open');
@@ -196,7 +195,7 @@ document.getElementById('closeNewChatBtn').onclick = () => newChatModal.classLis
 
 // الاتصال بالسيرفر
 const serverUrlInput = document.getElementById('serverUrlInput');
-const savedServer = localStorage.getItem('zenon_wa_server') || 'http://93.177.64.145:6250';
+const savedServer = localStorage.getItem('zenon_wa_server') || window.location.origin;
 serverUrlInput.value = savedServer;
 connectSocket(savedServer);
 
@@ -216,12 +215,10 @@ function connectSocket(url) {
 
     socket.on('connect', () => {
         connDot.classList.add('online');
-        connDot.title = 'متصل بالسيرفر';
     });
 
     socket.on('disconnect', () => {
         connDot.classList.remove('online');
-        connDot.title = 'غير متصل بالسيرفر';
     });
 
     socket.on('status', (st) => {
@@ -243,6 +240,26 @@ function connectSocket(url) {
         allChats = chats;
         renderChats();
         if (activeJid) renderMessages(activeJid);
+    });
+
+    socket.on('scheduled-sync', (list) => {
+        const container = document.getElementById('scheduledList');
+        if (!list || !list.length) {
+            container.innerHTML = '<div class="empty-hint" style="padding:16px;">لا توجد رسائل مجدولة حالياً.</div>';
+            return;
+        }
+        container.innerHTML = list.map(item => `
+            <div class="chat-row" style="justify-content:space-between;">
+                <div class="chat-row-body">
+                    <div class="chat-row-top">
+                        <span class="chat-row-name" dir="ltr">${item.phone}</span>
+                        <span class="chat-row-time">${item.formattedDate}</span>
+                    </div>
+                    <div class="chat-row-msg">${item.text} ${item.buttonText ? `[زر: ${item.buttonText}]` : ''}</div>
+                </div>
+                <button class="icon-action" style="color:#fca5a5;font-size:0.9rem;" onclick="cancelScheduled('${item.id}')">✕</button>
+            </div>
+        `).join('');
     });
 
     socket.on('new-message', (msg) => {
@@ -287,6 +304,7 @@ function connectSocket(url) {
         `).join('');
     });
 
+    socket.on('info', (msg) => alert(msg));
     socket.on('error', (err) => {
         alert(err);
         const btn = document.getElementById('getCodeBtn');
@@ -295,11 +313,15 @@ function connectSocket(url) {
     });
 }
 
+window.cancelScheduled = function(id) {
+    if (socket) socket.emit('cancel-scheduled', id);
+};
+
 document.getElementById('getCodeBtn').onclick = () => {
     if (!socket || !socket.connected) {
-        return alert('التطبيق غير متصل بالسيرفر بعد! تأكد أن الرابط هو http://93.177.64.145:6250 واضغط حفظ والاتصال أولاً.');
+        return alert('التطبيق غير متصل بالسيرفر بعد!');
     }
-    const phone = document.getElementById('phoneInput').value.trim();
+    const phone = document.getElementById('phoneInput').value.replace(/[^0-9]/g, '');
     if (!phone) return alert('أدخل الرقم مع رمز الدولة');
     
     const btn = document.getElementById('getCodeBtn');
@@ -312,17 +334,18 @@ document.getElementById('startNewChatBtn').onclick = () => {
     const num = document.getElementById('newPhoneInput').value.replace(/[^0-9]/g, '');
     if (!num) return;
     const jid = `${num}@s.whatsapp.net`;
+    const phone = '+' + num;
     if (!allChats.find(c => c.jid === jid)) {
-        allChats.unshift({ jid, name: num, messages: [], lastMessage: '', time: '' });
+        allChats.unshift({ jid, phone, name: phone, messages: [], lastMessage: '', time: '' });
     }
     newChatModal.classList.remove('open');
-    openChat(jid, num);
+    openChat(jid, phone, phone);
 };
 
 function renderChats() {
     const q = searchInput.value.toLowerCase();
     const filtered = allChats.filter(c => {
-        const matchSearch = (c.name || '').toLowerCase().includes(q) || (c.lastMessage || '').toLowerCase().includes(q);
+        const matchSearch = (c.name || '').toLowerCase().includes(q) || (c.phone || '').toLowerCase().includes(q) || (c.lastMessage || '').toLowerCase().includes(q);
         if (!matchSearch) return false;
         if (currentFilter === 'unread') return c.unreadCount > 0;
         if (currentFilter === 'groups') return c.isGroup;
@@ -335,12 +358,15 @@ function renderChats() {
         return;
     }
 
-    chatsList.innerHTML = filtered.map(c => `
-        <div class="chat-row" onclick="openChat('${c.jid}', '${(c.name || '').replace(/'/g, '')}')">
-            <div class="avatar-circle">${(c.name || 'U')[0].toUpperCase()}</div>
+    chatsList.innerHTML = filtered.map(c => {
+        const displayTitle = c.name || c.phone || c.jid.split('@')[0];
+        const displayPhone = c.phone || ('+' + c.jid.split('@')[0]);
+        return `
+        <div class="chat-row" onclick="openChat('${c.jid}', '${displayTitle.replace(/'/g, '')}', '${displayPhone}')">
+            <div class="avatar-circle">${displayTitle.replace('+', '')[0].toUpperCase()}</div>
             <div class="chat-row-body">
                 <div class="chat-row-top">
-                    <span class="chat-row-name">${c.name}</span>
+                    <span class="chat-row-name" dir="auto">${displayTitle}</span>
                     <span class="chat-row-time">${c.time || ''}</span>
                 </div>
                 <div class="chat-row-bottom">
@@ -349,15 +375,15 @@ function renderChats() {
                 </div>
             </div>
         </div>
-    `).join('');
+    `}).join('');
 }
 
-window.openChat = function(jid, name) {
+window.openChat = function(jid, name, phone) {
     activeJid = jid;
     pushNavState('chat');
     document.getElementById('chatHeaderName').textContent = name;
-    document.getElementById('chatHeaderSub').textContent = jid.split('@')[0];
-    document.getElementById('chatHeaderAvatar').textContent = (name || 'U')[0].toUpperCase();
+    document.getElementById('chatHeaderSub').textContent = phone || ('+' + jid.split('@')[0]);
+    document.getElementById('chatHeaderAvatar').textContent = (name || 'U').replace('+', '')[0].toUpperCase();
     chatScreen.classList.add('open');
     applySavedWallpaper();
     if (socket) socket.emit('mark-read', jid);
@@ -397,6 +423,7 @@ function sendMessage() {
     const buttonText = document.getElementById('btnTextInput').value.trim();
     const buttonUrl = document.getElementById('btnUrlInput').value.trim();
     const ephemeralSeconds = document.getElementById('ephemeralSelect').value;
+    const scheduleTime = document.getElementById('scheduleTimeInput').value;
 
     if (!text) return;
 
@@ -405,12 +432,14 @@ function sendMessage() {
         text,
         buttonText: buttonText || null,
         buttonUrl: buttonUrl || null,
-        ephemeralSeconds: ephemeralSeconds || null
+        ephemeralSeconds: ephemeralSeconds || null,
+        scheduleTime: scheduleTime || null
     });
 
     document.getElementById('messageInput').value = '';
     document.getElementById('btnTextInput').value = '';
     document.getElementById('btnUrlInput').value = '';
+    document.getElementById('scheduleTimeInput').value = '';
     document.getElementById('extraComposer').style.display = 'none';
 }
 

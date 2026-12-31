@@ -10,10 +10,11 @@ const {
     useMultiFileAuthState,
     DisconnectReason,
     fetchLatestBaileysVersion,
-    Browsers
+    Browsers,
+    generateWAMessageFromContent,
+    proto
 } = require('@whiskeysockets/baileys');
 
-// منع السيرفر من الانهيار (Crash) عند حدوث أخطاء شبكة داخل مكتبة واتساب
 process.on('uncaughtException', (err) => {
     console.error('Caught Exception:', err.message);
 });
@@ -37,7 +38,140 @@ let chatsStore = {};
 let contactsStore = {};
 let statusUpdates = [];
 let callsLog = [];
+let scheduledQueue = [];
 let isConnecting = false;
+
+// تحويل معرفات LID أو JID إلى رقم هاتف مقروء
+function resolvePhoneNumber(jid, remoteJidAlt = null) {
+    if (remoteJidAlt && remoteJidAlt.endsWith('@s.whatsapp.net')) {
+        return '+' + remoteJidAlt.split('@')[0];
+    }
+    if (!jid) return '';
+    if (jid.endsWith('@g.us')) return jid.split('@')[0];
+    if (jid.endsWith('@s.whatsapp.net')) return '+' + jid.split('@')[0];
+    if (jid.endsWith('@lid') && sock && sock.signalRepository && sock.signalRepository.lidMapping) {
+        try {
+            const pn = sock.signalRepository.lidMapping.getPNForLID(jid);
+            if (pn) return '+' + pn.split('@')[0];
+        } catch (e) {}
+    }
+    return jid.split('@')[0];
+}
+
+// دالة إرسال رسالة بأزرار تفاعلية أصلية (Interactive Native Flow Buttons) مثل البوتات
+async function dispatchMessage(jid, text, buttonText, buttonUrl, ephemeralSeconds) {
+    const options = {};
+    if (ephemeralSeconds && Number(ephemeralSeconds) > 0) {
+        options.ephemeralExpiration = Number(ephemeralSeconds);
+    }
+
+    if (buttonText) {
+        const buttons = [];
+        if (buttonUrl) {
+            buttons.push({
+                name: "cta_url",
+                buttonParamsJson: JSON.stringify({
+                    display_text: buttonText,
+                    url: buttonUrl,
+                    merchant_url: buttonUrl
+                })
+            });
+        } else {
+            buttons.push({
+                name: "quick_reply",
+                buttonParamsJson: JSON.stringify({
+                    display_text: buttonText,
+                    id: "btn_" + Date.now()
+                })
+            });
+        }
+
+        const msgContent = generateWAMessageFromContent(jid, {
+            viewOnceMessage: {
+                message: {
+                    messageContextInfo: {
+                        deviceListMetadata: {},
+                        deviceListMetadataVersion: 2
+                    },
+                    interactiveMessage: proto.Message.InteractiveMessage.create({
+                        body: proto.Message.InteractiveMessage.Body.create({
+                            text: text
+                        }),
+                        footer: proto.Message.InteractiveMessage.Footer.create({
+                            text: ephemeralSeconds ? `⏳ رسالة مؤقتة (${ephemeralSeconds}ث)` : "Zenon WA"
+                        }),
+                        nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
+                            buttons: buttons
+                        })
+                    })
+                }
+            }
+        }, { userJid: sock.user.id, ...options });
+
+        await sock.relayMessage(jid, msgContent.message, { messageId: msgContent.key.id });
+        return msgContent;
+    } else {
+        return await sock.sendMessage(jid, { text }, options);
+    }
+}
+
+// فحص الرسائل المجدولة كل ثانية وإرسالها في وقتها المحدد بدقة
+setInterval(async () => {
+    if (connectionStatus !== 'connected' || !sock || scheduledQueue.length === 0) return;
+    const now = Date.now();
+    const ready = scheduledQueue.filter(item => item.sendAt <= now);
+    scheduledQueue = scheduledQueue.filter(item => item.sendAt > now);
+
+    for (const item of ready) {
+        try {
+            const sentMsg = await dispatchMessage(item.jid, item.text, item.buttonText, item.buttonUrl, item.ephemeralSeconds);
+            recordOutgoingMessage(item.jid, sentMsg.key.id, item.text, item.buttonText, item.ephemeralSeconds);
+            io.emit('scheduled-sync', scheduledQueue);
+        } catch (err) {
+            console.error('Scheduled send failed:', err.message);
+        }
+    }
+}, 1000);
+
+function recordOutgoingMessage(jid, msgId, text, buttonText, ephemeralSeconds) {
+    const now = Date.now();
+    const formattedTime = new Date(now).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    const displayLabel = [
+        text,
+        buttonText ? `🔘 [زر: ${buttonText}]` : '',
+        ephemeralSeconds ? `⏳(${ephemeralSeconds}ث)` : ''
+    ].filter(Boolean).join(' ');
+
+    const phoneDisplay = resolvePhoneNumber(jid);
+    const formattedMsg = {
+        id: msgId,
+        jid: jid,
+        fromMe: true,
+        sender: 'أنا',
+        text: displayLabel,
+        timestamp: formattedTime,
+        rawTime: now,
+        isDeleted: false
+    };
+
+    if (!chatsStore[jid]) {
+        chatsStore[jid] = {
+            jid,
+            phone: phoneDisplay,
+            name: contactsStore[jid] || phoneDisplay,
+            isGroup: jid.endsWith('@g.us'),
+            unreadCount: 0,
+            messages: []
+        };
+    }
+    chatsStore[jid].messages.push(formattedMsg);
+    chatsStore[jid].lastMessage = displayLabel;
+    chatsStore[jid].time = formattedTime;
+    chatsStore[jid].rawTime = now;
+
+    io.emit('new-message', formattedMsg);
+    syncAllToClients();
+}
 
 async function connectToWhatsApp(phoneNumber = null, forceReset = false) {
     if (isConnecting && !forceReset) return;
@@ -109,40 +243,11 @@ async function connectToWhatsApp(phoneNumber = null, forceReset = false) {
 
         sock.ev.on('contacts.upsert', (contacts) => {
             for (const c of contacts) {
-                contactsStore[c.id] = c.name || c.notify || c.verifiedName || c.id.split('@')[0];
+                const phone = resolvePhoneNumber(c.id);
+                contactsStore[c.id] = c.name || c.notify || c.verifiedName || phone;
                 if (chatsStore[c.id]) {
                     chatsStore[c.id].name = contactsStore[c.id];
-                }
-            }
-            syncAllToClients();
-        });
-
-        sock.ev.on('messaging-history.set', ({ chats, contacts, messages }) => {
-            if (contacts) {
-                for (const c of contacts) {
-                    contactsStore[c.id] = c.name || c.notify || c.verifiedName || c.id.split('@')[0];
-                }
-            }
-            if (chats) {
-                for (const chat of chats) {
-                    if (chat.id === 'status@broadcast') continue;
-                    if (!chatsStore[chat.id]) {
-                        chatsStore[chat.id] = {
-                            jid: chat.id,
-                            name: contactsStore[chat.id] || chat.name || chat.id.split('@')[0],
-                            isGroup: chat.id.endsWith('@g.us'),
-                            unreadCount: chat.unreadCount || 0,
-                            archived: chat.archived || false,
-                            lastMessage: '',
-                            time: '',
-                            messages: []
-                        };
-                    }
-                }
-            }
-            if (messages) {
-                for (const msg of messages) {
-                    processIncomingMessage(msg, false);
+                    chatsStore[c.id].phone = phone;
                 }
             }
             syncAllToClients();
@@ -151,13 +256,14 @@ async function connectToWhatsApp(phoneNumber = null, forceReset = false) {
         sock.ev.on('chats.upsert', (chats) => {
             for (const chat of chats) {
                 if (chat.id === 'status@broadcast') continue;
+                const phone = resolvePhoneNumber(chat.id);
                 if (!chatsStore[chat.id]) {
                     chatsStore[chat.id] = {
                         jid: chat.id,
-                        name: contactsStore[chat.id] || chat.name || chat.id.split('@')[0],
+                        phone: phone,
+                        name: contactsStore[chat.id] || chat.name || phone,
                         isGroup: chat.id.endsWith('@g.us'),
                         unreadCount: chat.unreadCount || 0,
-                        archived: chat.archived || false,
                         lastMessage: '',
                         time: '',
                         messages: []
@@ -169,9 +275,10 @@ async function connectToWhatsApp(phoneNumber = null, forceReset = false) {
 
         sock.ev.on('call', (calls) => {
             for (const call of calls) {
+                const phone = resolvePhoneNumber(call.from);
                 callsLog.unshift({
                     id: call.id,
-                    from: contactsStore[call.from] || call.from.split('@')[0],
+                    from: contactsStore[call.from] || phone,
                     jid: call.from,
                     isVideo: call.isVideo,
                     status: call.status,
@@ -212,13 +319,15 @@ async function connectToWhatsApp(phoneNumber = null, forceReset = false) {
 function processIncomingMessage(msg, emitLive) {
     if (!msg.message) return;
     const jid = msg.key.remoteJid;
+    const phone = resolvePhoneNumber(jid, msg.key.remoteJidAlt);
 
     if (jid === 'status@broadcast') {
         const senderJid = msg.key.participant || msg.participant;
+        const senderPhone = resolvePhoneNumber(senderJid);
         const caption = msg.message.conversation || msg.message.extendedTextMessage?.text || msg.message.imageMessage?.caption || 'حالة جديدة';
         statusUpdates.unshift({
             id: msg.key.id,
-            sender: contactsStore[senderJid] || msg.pushName || (senderJid ? senderJid.split('@')[0] : 'جهة اتصال'),
+            sender: contactsStore[senderJid] || msg.pushName || senderPhone,
             text: caption,
             time: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
         });
@@ -254,7 +363,7 @@ function processIncomingMessage(msg, emitLive) {
         id: msg.key.id,
         jid: jid,
         fromMe: msg.key.fromMe,
-        sender: msg.pushName || contactsStore[jid] || jid.split('@')[0],
+        sender: msg.pushName || contactsStore[jid] || phone,
         text: text,
         timestamp: formattedTime,
         rawTime: msgTimestamp,
@@ -264,15 +373,20 @@ function processIncomingMessage(msg, emitLive) {
     if (!chatsStore[jid]) {
         chatsStore[jid] = {
             jid,
-            name: contactsStore[jid] || (!msg.key.fromMe && msg.pushName ? msg.pushName : jid.split('@')[0]),
+            phone: phone,
+            name: contactsStore[jid] || (!msg.key.fromMe && msg.pushName ? msg.pushName : phone),
             isGroup: jid.endsWith('@g.us'),
             unreadCount: 0,
-            archived: false,
             lastMessage: text,
             time: formattedTime,
             rawTime: msgTimestamp,
             messages: []
         };
+    } else if (phone && phone.startsWith('+')) {
+        chatsStore[jid].phone = phone;
+        if (!contactsStore[jid] && !msg.key.fromMe && msg.pushName) {
+            chatsStore[jid].name = msg.pushName;
+        }
     }
 
     if (!chatsStore[jid].messages.find(m => m.id === formattedMsg.id)) {
@@ -301,6 +415,7 @@ io.on('connection', (socket) => {
     syncAllToClients();
     socket.emit('status-sync', statusUpdates);
     socket.emit('calls-sync', callsLog);
+    socket.emit('scheduled-sync', scheduledQueue);
 
     socket.on('request-sync', () => {
         syncAllToClients();
@@ -319,81 +434,41 @@ io.on('connection', (socket) => {
 
     socket.on('send-message', async (data) => {
         if (connectionStatus !== 'connected' || !sock) return;
-        const { to, text, buttonText, buttonUrl, ephemeralSeconds } = data;
+        const { to, text, buttonText, buttonUrl, ephemeralSeconds, scheduleTime } = data;
         const jid = to.includes('@') ? to : `${to.replace(/[^0-9]/g, '')}@s.whatsapp.net`;
 
-        try {
-            let sentMsg;
-            const options = {};
-            if (ephemeralSeconds && Number(ephemeralSeconds) > 0) {
-                options.ephemeralExpiration = Number(ephemeralSeconds);
-            }
-
-            if (buttonText && buttonUrl) {
-                const interactiveText = `${text}\n\n🔘 *${buttonText}:*\n${buttonUrl}`;
-                sentMsg = await sock.sendMessage(jid, {
-                    text: interactiveText,
-                    contextInfo: {
-                        externalAdReply: {
-                            title: buttonText,
-                            body: ephemeralSeconds ? `رسالة مؤقتة (${ephemeralSeconds}ث)` : "اضغط للفتح",
-                            sourceUrl: buttonUrl,
-                            mediaType: 1,
-                            renderLargerThumbnail: false
-                        }
-                    }
-                }, options);
-            } else if (buttonText) {
-                sentMsg = await sock.sendMessage(jid, {
-                    text: text,
-                    footer: ephemeralSeconds ? `رسالة مؤقتة` : 'Zenon WA',
-                    buttons: [{ buttonId: 'btn_1', buttonText: { displayText: buttonText }, type: 1 }],
-                    headerType: 1
-                }, options);
-            } else {
-                sentMsg = await sock.sendMessage(jid, { text }, options);
-            }
-
-            const now = Date.now();
-            const formattedTime = new Date(now).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
-            const displayLabel = [
-                text,
-                buttonText ? `[زر: ${buttonText}]` : '',
-                ephemeralSeconds ? `⏳(${ephemeralSeconds}ث)` : ''
-            ].filter(Boolean).join(' ');
-
-            const formattedMsg = {
-                id: sentMsg.key.id,
-                jid: jid,
-                fromMe: true,
-                sender: 'أنا',
-                text: displayLabel,
-                timestamp: formattedTime,
-                rawTime: now,
-                isDeleted: false,
-                isEphemeral: Boolean(ephemeralSeconds)
-            };
-
-            if (!chatsStore[jid]) {
-                chatsStore[jid] = {
+        // إذا تم تحديد وقت مستقبلي للرسالة المجدولة
+        if (scheduleTime) {
+            const sendAt = new Date(scheduleTime).getTime();
+            if (sendAt > Date.now()) {
+                scheduledQueue.push({
+                    id: 'sch_' + Date.now(),
                     jid,
-                    name: contactsStore[jid] || jid.split('@')[0],
-                    isGroup: jid.endsWith('@g.us'),
-                    unreadCount: 0,
-                    archived: false,
-                    messages: []
-                };
+                    phone: resolvePhoneNumber(jid),
+                    text,
+                    buttonText,
+                    buttonUrl,
+                    ephemeralSeconds,
+                    sendAt,
+                    formattedDate: new Date(sendAt).toLocaleString('ar-EG')
+                });
+                io.emit('scheduled-sync', scheduledQueue);
+                socket.emit('info', 'تمت جدولة الرسالة بنجاح للإرسال في: ' + new Date(sendAt).toLocaleString('ar-EG'));
+                return;
             }
-            chatsStore[jid].messages.push(formattedMsg);
-            chatsStore[jid].lastMessage = displayLabel;
-            chatsStore[jid].time = formattedTime;
-            chatsStore[jid].rawTime = now;
+        }
 
-            io.emit('new-message', formattedMsg);
-            syncAllToClients();
+        try {
+            const sentMsg = await dispatchMessage(jid, text, buttonText, buttonUrl, ephemeralSeconds);
+            recordOutgoingMessage(jid, sentMsg.key.id, text, buttonText, ephemeralSeconds);
         } catch (err) {
             socket.emit('error', 'فشل الإرسال: ' + err.message);
         }
+    });
+
+    socket.on('cancel-scheduled', (id) => {
+        scheduledQueue = scheduledQueue.filter(item => item.id !== id);
+        io.emit('scheduled-sync', scheduledQueue);
     });
 });
 
