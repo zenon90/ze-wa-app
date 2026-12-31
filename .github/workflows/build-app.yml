@@ -45,7 +45,15 @@ jobs:
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i 's/<application/<application android:usesCleartextTraffic="true"/g' "$MANIFEST"
 
-      - name: Build Debug APK
+      - name: Create Deterministic Fixed Keystore
+        run: |
+          keytool -genkeypair -v -keystore fixed-zenon.jks -alias zenonkey -keyalg RSA -keysize 2048 -validity 10000 -storepass zenon123456 -keypass zenon123456 -dname "CN=Zenon90, OU=Dev, O=Zenon, L=Cairo, S=Giza, C=EG" -startdate "2025/01/01 00:00:00"
+          cp fixed-zenon.jks ~/.android/debug.keystore
+          keytool -changealias -keystore ~/.android/debug.keystore -alias zenonkey -destalias androiddebugkey -storepass zenon123456 -keypass zenon123456
+          keytool -storepasswd -keystore ~/.android/debug.keystore -storepass zenon123456 -new android
+          keytool -keypasswd -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass zenon123456 -new android
+
+      - name: Build Signed APK
         run: |
           cd android
           chmod +x gradlew
