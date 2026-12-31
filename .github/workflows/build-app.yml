@@ -23,14 +23,24 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Prepare Web Files and Capacitor
+      - name: Prepare Web Files and Capacitor with Live GitHub Pages Sync
         run: |
           rm -f package.json package-lock.json
           mkdir -p www
           cp index.html style.css app.js manifest.json sw.js icon.png start.png www/ 2>/dev/null || true
           npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
-          npx cap init "Zenon WA" "com.zenon.whatsapp" --web-dir=www
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app @capacitor/assets
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.zenon.whatsapp",
+            "appName": "Zenon WA",
+            "webDir": "www",
+            "server": {
+              "url": "https://zenon90.github.io/ze-wa-app/",
+              "cleartext": true
+            }
+          }
+          EOF
           npx cap add android
 
       - name: Generate App Icon and Splash Screen
