@@ -3,6 +3,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const pino = require('pino');
+const path = require('path');
 const {
     default: makeWASocket,
     useMultiFileAuthState,
@@ -14,9 +15,8 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-app.get('/', (req, res) => {
-    res.send('Zenon WhatsApp Business Client Server is Running');
-});
+// تقديم ملفات الواجهة مباشرة من سيرفر OptikLink عبر HTTP لتفادي حظر Mixed Content
+app.use(express.static(__dirname));
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -152,7 +152,6 @@ async function connectToWhatsApp(phoneNumber = null) {
         syncAllToClients();
     });
 
-    // التقاط حذف الرسائل من الطرف الآخر والاحتفاظ بها كـ "رسالة محذوفة"
     sock.ev.on('messages.update', (updates) => {
         for (const { key, update } of updates) {
             if (update.messageStubType === 1 || update.message === null) {
@@ -174,7 +173,6 @@ function processIncomingMessage(msg, emitLive) {
     if (!msg.message) return;
     const jid = msg.key.remoteJid;
 
-    // معالجة الحالات (Updates / Status)
     if (jid === 'status@broadcast') {
         const senderJid = msg.key.participant || msg.participant;
         const caption = msg.message.conversation || msg.message.extendedTextMessage?.text || msg.message.imageMessage?.caption || 'حالة جديدة';
@@ -188,7 +186,6 @@ function processIncomingMessage(msg, emitLive) {
         return;
     }
 
-    // اكتشاف بروتوكول الحذف الفوري
     if (msg.message.protocolMessage && msg.message.protocolMessage.type === 0) {
         const deletedId = msg.message.protocolMessage.key.id;
         if (chatsStore[jid]) {
@@ -264,6 +261,10 @@ io.on('connection', (socket) => {
     syncAllToClients();
     socket.emit('status-sync', statusUpdates);
     socket.emit('calls-sync', callsLog);
+
+    socket.on('request-sync', () => {
+        syncAllToClients();
+    });
 
     socket.on('request-pairing', (phone) => {
         connectToWhatsApp(phone);
