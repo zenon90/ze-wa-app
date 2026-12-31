@@ -8,16 +8,122 @@ const connDot = document.getElementById('connDot');
 const chatsList = document.getElementById('chatsList');
 const searchInput = document.getElementById('searchInput');
 const messagesContainer = document.getElementById('messagesContainer');
+const tabChats = document.getElementById('tab-chats');
+const settingsModal = document.getElementById('settingsModal');
+const newChatModal = document.getElementById('newChatModal');
+const chatScreen = document.getElementById('chatScreen');
 
-// تطبيق الخلفية المحفوظة للمحادثات
-const savedWallpaper = localStorage.getItem('zenon_wa_wallpaper');
-if (savedWallpaper) {
-    messagesContainer.style.backgroundImage = `linear-gradient(rgba(11,8,18,0.65), rgba(11,8,18,0.65)), url(${savedWallpaper})`;
+// 1. إدارة زر الرجوع في الهاتف (History API + Capacitor Back Button)
+function pushNavState(stateName) {
+    history.pushState({ view: stateName }, '', '#' + stateName);
 }
 
-// التنقل بين التبويبات السفلية (Chats, Calls, Updates, Tools)
+function handleBackNavigation() {
+    if (settingsModal.classList.contains('open')) {
+        settingsModal.classList.remove('open');
+        return true;
+    }
+    if (newChatModal.classList.contains('open')) {
+        newChatModal.classList.remove('open');
+        return true;
+    }
+    if (chatScreen.classList.contains('open')) {
+        activeJid = null;
+        chatScreen.classList.remove('open');
+        return true;
+    }
+    const activeTab = document.querySelector('.tab-view.active');
+    if (activeTab && activeTab.id !== 'tab-chats') {
+        document.querySelector('.nav-item[data-tab="tab-chats"]').click();
+        return true;
+    }
+    return false;
+}
+
+window.addEventListener('popstate', () => {
+    handleBackNavigation();
+});
+
+if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+    window.Capacitor.Plugins.App.addListener('backButton', () => {
+        const handled = handleBackNavigation();
+        if (!handled) {
+            window.Capacitor.Plugins.App.exitApp();
+        }
+    });
+}
+
+// 2. السحب للتحديث (Pull to Refresh)
+let touchStartY = 0;
+let isPulling = false;
+const pullIndicator = document.createElement('div');
+pullIndicator.id = 'pullIndicator';
+pullIndicator.style.cssText = 'text-align:center;color:#a855f7;font-size:0.85rem;height:0;overflow:hidden;transition:height 0.2s;display:flex;align-items:center;justify-content:center;font-weight:bold;';
+pullIndicator.textContent = '↻ اسحب للتحديث...';
+document.querySelector('.wa-topbar').insertAdjacentElement('afterend', pullIndicator);
+
+document.addEventListener('touchstart', (e) => {
+    const scrollTarget = chatScreen.classList.contains('open') ? messagesContainer : chatsList;
+    if (scrollTarget.scrollTop <= 0) {
+        touchStartY = e.touches[0].clientY;
+        isPulling = true;
+    }
+}, { passive: true });
+
+document.addEventListener('touchmove', (e) => {
+    if (!isPulling) return;
+    const diff = e.touches[0].clientY - touchStartY;
+    if (diff > 20 && diff < 120) {
+        pullIndicator.style.height = Math.min(diff * 0.5, 42) + 'px';
+        pullIndicator.textContent = diff > 75 ? '↻ اترك للتحديث الآن' : '↓ اسحب للتحديث...';
+    }
+}, { passive: true });
+
+document.addEventListener('touchend', (e) => {
+    if (!isPulling) return;
+    isPulling = false;
+    const diff = e.changedTouches[0].clientY - touchStartY;
+    if (diff > 75) {
+        pullIndicator.textContent = 'جاري التحديث...';
+        if (socket && socket.connected) {
+            socket.emit('request-sync');
+        }
+        setTimeout(() => {
+            pullIndicator.style.height = '0';
+            if (!socket || !socket.connected) {
+                location.reload();
+            }
+        }, 700);
+    } else {
+        pullIndicator.style.height = '0';
+    }
+});
+
+// 3. تطبيق الخلفية المحفوظة على الشاشة الرئيسية للمحادثات وداخل الدردشة
+function applySavedWallpaper() {
+    const savedWallpaper = localStorage.getItem('zenon_wa_wallpaper');
+    if (savedWallpaper) {
+        const bgStyle = `linear-gradient(rgba(11,8,18,0.72), rgba(11,8,18,0.72)), url(${savedWallpaper})`;
+        if (messagesContainer) {
+            messagesContainer.style.backgroundImage = bgStyle;
+            messagesContainer.style.backgroundSize = 'cover';
+            messagesContainer.style.backgroundPosition = 'center';
+        }
+        if (tabChats) {
+            tabChats.style.backgroundImage = bgStyle;
+            tabChats.style.backgroundSize = 'cover';
+            tabChats.style.backgroundPosition = 'center';
+        }
+    }
+}
+applySavedWallpaper();
+
+// التنقل بين التبويبات السفلية
 document.querySelectorAll('.nav-item').forEach(btn => {
     btn.onclick = () => {
+        if (btn.dataset.tab !== 'tab-chats') {
+            pushNavState(btn.dataset.tab);
+        }
         document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
         document.querySelectorAll('.tab-view').forEach(t => t.classList.remove('active'));
         btn.classList.add('active');
@@ -38,7 +144,7 @@ document.querySelectorAll('.pill').forEach(pill => {
 
 searchInput.oninput = () => renderChats();
 
-// تغيير خلفية المحادثات من معرض الهاتف
+// تغيير خلفية المحادثات
 const wallpaperFileInput = document.getElementById('wallpaperFileInput');
 function triggerWallpaperPicker() {
     wallpaperFileInput.click();
@@ -51,60 +157,86 @@ wallpaperFileInput.onchange = (e) => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-        localStorage.setItem('zenon_wa_wallpaper', reader.result);
-        messagesContainer.style.backgroundImage = `linear-gradient(rgba(11,8,18,0.65), rgba(11,8,18,0.65)), url(${reader.result})`;
-        alert('تم تعيين خلفية المحادثات بنجاح');
+        try {
+            localStorage.setItem('zenon_wa_wallpaper', reader.result);
+            applySavedWallpaper();
+            alert('تم تعيين الخلفية على الشاشة الرئيسية والمحادثات بنجاح');
+        } catch (err) {
+            alert('حجم الصورة كبير جداً، اختر صورة أصغر حجماً');
+        }
     };
     reader.readAsDataURL(file);
 };
 
 // أدوات الأعمال السريعة
 document.getElementById('toolQuickBtnMsg').onclick = () => {
-    document.getElementById('newChatModal').classList.add('open');
+    pushNavState('new-chat');
+    newChatModal.classList.add('open');
     document.getElementById('extraComposer').style.display = 'block';
 };
 document.getElementById('toolEphemeralMsg').onclick = () => {
-    document.getElementById('newChatModal').classList.add('open');
+    pushNavState('new-chat');
+    newChatModal.classList.add('open');
     document.getElementById('extraComposer').style.display = 'block';
     document.getElementById('ephemeralSelect').value = '60';
 };
 
 // النوافذ المنبثقة
-const settingsModal = document.getElementById('settingsModal');
-document.getElementById('openSettingsBtn').onclick = () => settingsModal.classList.add('open');
+document.getElementById('openSettingsBtn').onclick = () => {
+    pushNavState('settings');
+    settingsModal.classList.add('open');
+};
 document.getElementById('closeSettingsBtn').onclick = () => settingsModal.classList.remove('open');
 
-const newChatModal = document.getElementById('newChatModal');
-document.getElementById('fabNewChat').onclick = () => newChatModal.classList.add('open');
+document.getElementById('fabNewChat').onclick = () => {
+    pushNavState('new-chat');
+    newChatModal.classList.add('open');
+};
 document.getElementById('closeNewChatBtn').onclick = () => newChatModal.classList.remove('open');
 
 // الاتصال بالسيرفر
 const serverUrlInput = document.getElementById('serverUrlInput');
-const savedServer = localStorage.getItem('zenon_wa_server') || 'http://93.177.64.145:6256';
+const savedServer = localStorage.getItem('zenon_wa_server') || 'http://93.177.64.145:6250';
 serverUrlInput.value = savedServer;
 connectSocket(savedServer);
 
 document.getElementById('saveServerBtn').onclick = () => {
     const url = serverUrlInput.value.trim();
-    if (!url) return;
+    if (!url) return alert('أدخل رابط السيرفر أولاً');
     localStorage.setItem('zenon_wa_server', url);
     connectSocket(url);
-    settingsModal.classList.remove('open');
 };
 
 function connectSocket(url) {
     if (socket) socket.disconnect();
-    socket = io(url);
+    socket = io(url, {
+        transports: ['websocket', 'polling'],
+        reconnection: true
+    });
+
+    socket.on('connect', () => {
+        connDot.classList.add('online');
+        connDot.title = 'متصل بالسيرفر';
+    });
+
+    socket.on('disconnect', () => {
+        connDot.classList.remove('online');
+        connDot.title = 'غير متصل بالسيرفر';
+    });
 
     socket.on('status', (st) => {
-        if (st === 'connected') connDot.classList.add('online');
-        else connDot.classList.remove('online');
+        if (st === 'connected') {
+            connDot.classList.add('online');
+        }
     });
 
     socket.on('pairing-code', (code) => {
         const box = document.getElementById('pairingCodeDisplay');
         box.style.display = 'block';
         box.textContent = code;
+        const btn = document.getElementById('getCodeBtn');
+        btn.disabled = false;
+        btn.textContent = 'طلب كود الربط';
     });
 
     socket.on('chats-sync', (chats) => {
@@ -155,12 +287,24 @@ function connectSocket(url) {
         `).join('');
     });
 
-    socket.on('error', (err) => alert(err));
+    socket.on('error', (err) => {
+        alert(err);
+        const btn = document.getElementById('getCodeBtn');
+        btn.disabled = false;
+        btn.textContent = 'طلب كود الربط';
+    });
 }
 
 document.getElementById('getCodeBtn').onclick = () => {
+    if (!socket || !socket.connected) {
+        return alert('التطبيق غير متصل بالسيرفر بعد! تأكد أن الرابط هو http://93.177.64.145:6250 واضغط حفظ والاتصال أولاً.');
+    }
     const phone = document.getElementById('phoneInput').value.trim();
     if (!phone) return alert('أدخل الرقم مع رمز الدولة');
+    
+    const btn = document.getElementById('getCodeBtn');
+    btn.disabled = true;
+    btn.textContent = 'جاري استخراج الكود...';
     socket.emit('request-pairing', phone);
 };
 
@@ -210,17 +354,19 @@ function renderChats() {
 
 window.openChat = function(jid, name) {
     activeJid = jid;
+    pushNavState('chat');
     document.getElementById('chatHeaderName').textContent = name;
     document.getElementById('chatHeaderSub').textContent = jid.split('@')[0];
     document.getElementById('chatHeaderAvatar').textContent = (name || 'U')[0].toUpperCase();
-    document.getElementById('chatScreen').classList.add('open');
+    chatScreen.classList.add('open');
+    applySavedWallpaper();
     if (socket) socket.emit('mark-read', jid);
     renderMessages(jid);
 };
 
 document.getElementById('closeChatBtn').onclick = () => {
     activeJid = null;
-    document.getElementById('chatScreen').classList.remove('open');
+    chatScreen.classList.remove('open');
 };
 
 function renderMessages(jid) {
