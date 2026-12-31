@@ -13,6 +13,14 @@ const {
     Browsers
 } = require('@whiskeysockets/baileys');
 
+// منع السيرفر من الانهيار (Crash) عند حدوث أخطاء شبكة داخل مكتبة واتساب
+process.on('uncaughtException', (err) => {
+    console.error('Caught Exception:', err.message);
+});
+process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled Rejection:', reason);
+});
+
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -48,71 +56,99 @@ async function connectToWhatsApp(phoneNumber = null, forceReset = false) {
         sock = null;
     }
 
-    const { state, saveCreds } = await useMultiFileAuthState(authFolder);
-    const { version } = await fetchLatestBaileysVersion();
+    try {
+        const { state, saveCreds } = await useMultiFileAuthState(authFolder);
+        const { version } = await fetchLatestBaileysVersion();
 
-    sock = makeWASocket({
-        version,
-        logger: pino({ level: 'silent' }),
-        printQRInTerminal: false,
-        auth: state,
-        browser: Browsers.ubuntu('Chrome'),
-        syncFullHistory: true,
-        connectTimeoutMs: 60000,
-        defaultQueryTimeoutMs: 0,
-        keepAliveIntervalMs: 10000
-    });
+        sock = makeWASocket({
+            version,
+            logger: pino({ level: 'silent' }),
+            printQRInTerminal: false,
+            auth: state,
+            browser: Browsers.ubuntu('Chrome'),
+            syncFullHistory: false,
+            markOnlineOnConnect: false,
+            connectTimeoutMs: 60000,
+            defaultQueryTimeoutMs: 0,
+            keepAliveIntervalMs: 15000,
+            getMessage: async () => undefined
+        });
 
-    if (phoneNumber && !sock.authState.creds.registered) {
-        setTimeout(async () => {
-            try {
-                const cleanNumber = phoneNumber.replace(/[^0-9]/g, '');
-                const code = await sock.requestPairingCode(cleanNumber);
-                io.emit('pairing-code', code);
-            } catch (err) {
-                io.emit('error', 'فشل استخراج كود الربط: ' + err.message);
-            }
-        }, 4000);
-    }
-
-    sock.ev.on('creds.update', saveCreds);
-
-    sock.ev.on('connection.update', (update) => {
-        const { connection, lastDisconnect } = update;
-        if (connection === 'close') {
-            isConnecting = false;
-            connectionStatus = 'disconnected';
-            io.emit('status', 'disconnected');
-            const statusCode = lastDisconnect?.error?.output?.statusCode;
-            const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-            if (shouldReconnect && sock?.authState?.creds?.registered) {
-                setTimeout(() => connectToWhatsApp(), 3000);
-            }
-        } else if (connection === 'open') {
-            isConnecting = false;
-            connectionStatus = 'connected';
-            io.emit('status', 'connected');
-            syncAllToClients();
+        if (phoneNumber && !sock.authState.creds.registered) {
+            setTimeout(async () => {
+                try {
+                    const cleanNumber = phoneNumber.replace(/[^0-9]/g, '');
+                    const code = await sock.requestPairingCode(cleanNumber);
+                    io.emit('pairing-code', code);
+                } catch (err) {
+                    io.emit('error', 'فشل استخراج كود الربط: ' + err.message);
+                }
+            }, 4000);
         }
-    });
 
-    sock.ev.on('contacts.upsert', (contacts) => {
-        for (const c of contacts) {
-            contactsStore[c.id] = c.name || c.notify || c.verifiedName || c.id.split('@')[0];
-            if (chatsStore[c.id]) {
-                chatsStore[c.id].name = contactsStore[c.id];
+        sock.ev.on('creds.update', saveCreds);
+
+        sock.ev.on('connection.update', (update) => {
+            const { connection, lastDisconnect } = update;
+            if (connection === 'close') {
+                isConnecting = false;
+                connectionStatus = 'disconnected';
+                io.emit('status', 'disconnected');
+                const statusCode = lastDisconnect?.error?.output?.statusCode;
+                const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+                if (shouldReconnect && sock?.authState?.creds?.registered) {
+                    setTimeout(() => connectToWhatsApp(), 4000);
+                }
+            } else if (connection === 'open') {
+                isConnecting = false;
+                connectionStatus = 'connected';
+                io.emit('status', 'connected');
+                syncAllToClients();
             }
-        }
-        syncAllToClients();
-    });
+        });
 
-    sock.ev.on('messaging-history.set', ({ chats, contacts, messages }) => {
-        if (contacts) {
+        sock.ev.on('contacts.upsert', (contacts) => {
             for (const c of contacts) {
-                contactsStore[c.id] = c.name || c.notify || c.id.split('@')[0];
+                contactsStore[c.id] = c.name || c.notify || c.verifiedName || c.id.split('@')[0];
+                if (chatsStore[c.id]) {
+                    chatsStore[c.id].name = contactsStore[c.id];
+                }
             }
-        }
-        if (chats) {
+            syncAllToClients();
+        });
+
+        sock.ev.on('messaging-history.set', ({ chats, contacts, messages }) => {
+            if (contacts) {
+                for (const c of contacts) {
+                    contactsStore[c.id] = c.name || c.notify || c.verifiedName || c.id.split('@')[0];
+                }
+            }
+            if (chats) {
+                for (const chat of chats) {
+                    if (chat.id === 'status@broadcast') continue;
+                    if (!chatsStore[chat.id]) {
+                        chatsStore[chat.id] = {
+                            jid: chat.id,
+                            name: contactsStore[chat.id] || chat.name || chat.id.split('@')[0],
+                            isGroup: chat.id.endsWith('@g.us'),
+                            unreadCount: chat.unreadCount || 0,
+                            archived: chat.archived || false,
+                            lastMessage: '',
+                            time: '',
+                            messages: []
+                        };
+                    }
+                }
+            }
+            if (messages) {
+                for (const msg of messages) {
+                    processIncomingMessage(msg, false);
+                }
+            }
+            syncAllToClients();
+        });
+
+        sock.ev.on('chats.upsert', (chats) => {
             for (const chat of chats) {
                 if (chat.id === 'status@broadcast') continue;
                 if (!chatsStore[chat.id]) {
@@ -128,70 +164,49 @@ async function connectToWhatsApp(phoneNumber = null, forceReset = false) {
                     };
                 }
             }
-        }
-        if (messages) {
+            syncAllToClients();
+        });
+
+        sock.ev.on('call', (calls) => {
+            for (const call of calls) {
+                callsLog.unshift({
+                    id: call.id,
+                    from: contactsStore[call.from] || call.from.split('@')[0],
+                    jid: call.from,
+                    isVideo: call.isVideo,
+                    status: call.status,
+                    time: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
+                });
+            }
+            io.emit('calls-sync', callsLog.slice(0, 50));
+        });
+
+        sock.ev.on('messages.upsert', async ({ messages, type }) => {
             for (const msg of messages) {
-                processIncomingMessage(msg, false);
+                processIncomingMessage(msg, type === 'notify');
             }
-        }
-        syncAllToClients();
-    });
+            syncAllToClients();
+        });
 
-    sock.ev.on('chats.upsert', (chats) => {
-        for (const chat of chats) {
-            if (chat.id === 'status@broadcast') continue;
-            if (!chatsStore[chat.id]) {
-                chatsStore[chat.id] = {
-                    jid: chat.id,
-                    name: contactsStore[chat.id] || chat.name || chat.id.split('@')[0],
-                    isGroup: chat.id.endsWith('@g.us'),
-                    unreadCount: chat.unreadCount || 0,
-                    archived: chat.archived || false,
-                    lastMessage: '',
-                    time: '',
-                    messages: []
-                };
-            }
-        }
-        syncAllToClients();
-    });
-
-    sock.ev.on('call', (calls) => {
-        for (const call of calls) {
-            callsLog.unshift({
-                id: call.id,
-                from: contactsStore[call.from] || call.from.split('@')[0],
-                jid: call.from,
-                isVideo: call.isVideo,
-                status: call.status,
-                time: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
-            });
-        }
-        io.emit('calls-sync', callsLog.slice(0, 50));
-    });
-
-    sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        for (const msg of messages) {
-            processIncomingMessage(msg, type === 'notify');
-        }
-        syncAllToClients();
-    });
-
-    sock.ev.on('messages.update', (updates) => {
-        for (const { key, update } of updates) {
-            if (update.messageStubType === 1 || update.message === null) {
-                const jid = key.remoteJid;
-                if (chatsStore[jid]) {
-                    const targetMsg = chatsStore[jid].messages.find(m => m.id === key.id);
-                    if (targetMsg && !targetMsg.isDeleted) {
-                        targetMsg.isDeleted = true;
-                        io.emit('message-deleted-caught', { jid, msgId: key.id });
+        sock.ev.on('messages.update', (updates) => {
+            for (const { key, update } of updates) {
+                if (update.messageStubType === 1 || update.message === null) {
+                    const jid = key.remoteJid;
+                    if (chatsStore[jid]) {
+                        const targetMsg = chatsStore[jid].messages.find(m => m.id === key.id);
+                        if (targetMsg && !targetMsg.isDeleted) {
+                            targetMsg.isDeleted = true;
+                            io.emit('message-deleted-caught', { jid, msgId: key.id });
+                        }
                     }
                 }
             }
-        }
-        syncAllToClients();
-    });
+            syncAllToClients();
+        });
+    } catch (err) {
+        isConnecting = false;
+        console.error('WA Connection Error:', err.message);
+    }
 }
 
 function processIncomingMessage(msg, emitLive) {
@@ -292,7 +307,6 @@ io.on('connection', (socket) => {
     });
 
     socket.on('request-pairing', (phone) => {
-        // مسح الجلسة غير المكتملة وإعادة التهيئة لضمان قبول الكود من واتساب
         connectToWhatsApp(phone, true);
     });
 
@@ -383,7 +397,6 @@ io.on('connection', (socket) => {
     });
 });
 
-// بدء الاتصال فقط إذا كانت هناك جلسة مسجلة مسبقاً، وإلا انتظار طلب كود الربط
 const initialAuth = path.join(__dirname, 'auth_info_zenon', 'creds.json');
 if (fs.existsSync(initialAuth)) {
     connectToWhatsApp();
