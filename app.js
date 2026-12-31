@@ -1,208 +1,274 @@
 let socket = null;
-let activeJid = null;
 let allChats = [];
+let activeJid = null;
+let currentFilter = 'all';
 
-const sidebar = document.getElementById('sidebar');
-const menuToggle = document.getElementById('menuToggle');
-const closeSidebar = document.getElementById('closeSidebar');
-const serverUrlInput = document.getElementById('serverUrlInput');
-const saveServerBtn = document.getElementById('saveServerBtn');
-const phoneInput = document.getElementById('phoneInput');
-const getCodeBtn = document.getElementById('getCodeBtn');
-const pairingCodeDisplay = document.getElementById('pairingCodeDisplay');
-const connStatus = document.getElementById('connStatus');
-
+const pageTitle = document.getElementById('pageTitle');
+const connDot = document.getElementById('connDot');
 const chatsList = document.getElementById('chatsList');
 const searchInput = document.getElementById('searchInput');
-const newChatBtn = document.getElementById('newChatBtn');
-const newChatBox = document.getElementById('newChatBox');
-const newRecipientInput = document.getElementById('newRecipientInput');
-const startChatBtn = document.getElementById('startChatBtn');
+const messagesContainer = document.getElementById('messagesContainer');
 
-const appContainer = document.querySelector('.app-container');
-const backToChats = document.getElementById('backToChats');
-const activeChatAvatar = document.getElementById('activeChatAvatar');
-const activeChatName = document.getElementById('activeChatName');
-const activeChatJid = document.getElementById('activeChatJid');
-const messagesArea = document.getElementById('messagesArea');
-
-const toggleBtnBuilder = document.getElementById('toggleBtnBuilder');
-const buttonBuilder = document.getElementById('buttonBuilder');
-const btnTextInput = document.getElementById('btnTextInput');
-const btnUrlInput = document.getElementById('btnUrlInput');
-
-const messageInput = document.getElementById('messageInput');
-const sendBtn = document.getElementById('sendBtn');
-
-if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+// تطبيق الخلفية المحفوظة للمحادثات
+const savedWallpaper = localStorage.getItem('zenon_wa_wallpaper');
+if (savedWallpaper) {
+    messagesContainer.style.backgroundImage = `linear-gradient(rgba(11,8,18,0.65), rgba(11,8,18,0.65)), url(${savedWallpaper})`;
 }
 
-menuToggle.onclick = () => sidebar.classList.add('open');
-closeSidebar.onclick = () => sidebar.classList.remove('open');
+// التنقل بين التبويبات السفلية (Chats, Calls, Updates, Tools)
+document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.onclick = () => {
+        document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-view').forEach(t => t.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById(btn.dataset.tab).classList.add('active');
+        pageTitle.textContent = btn.dataset.title;
+    };
+});
 
-newChatBtn.onclick = () => {
-    newChatBox.style.display = newChatBox.style.display === 'none' ? 'flex' : 'none';
-};
+// فلاتر الدردشات
+document.querySelectorAll('.pill').forEach(pill => {
+    pill.onclick = () => {
+        document.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+        pill.classList.add('active');
+        currentFilter = pill.dataset.filter;
+        renderChats();
+    };
+});
 
-toggleBtnBuilder.onclick = () => {
-    buttonBuilder.style.display = buttonBuilder.style.display === 'none' ? 'block' : 'none';
-};
+searchInput.oninput = () => renderChats();
 
-backToChats.onclick = () => {
-    appContainer.classList.remove('chat-active');
-};
-
-searchInput.oninput = () => renderChatsList();
-
-const savedUrl = localStorage.getItem('zenon_wa_server');
-if (savedUrl) {
-    serverUrlInput.value = savedUrl;
-    initSocket(savedUrl);
+// تغيير خلفية المحادثات من معرض الهاتف
+const wallpaperFileInput = document.getElementById('wallpaperFileInput');
+function triggerWallpaperPicker() {
+    wallpaperFileInput.click();
 }
+document.getElementById('openWallpaperBtn').onclick = triggerWallpaperPicker;
+document.getElementById('toolWallpaper').onclick = triggerWallpaperPicker;
 
-saveServerBtn.onclick = () => {
+wallpaperFileInput.onchange = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+        localStorage.setItem('zenon_wa_wallpaper', reader.result);
+        messagesContainer.style.backgroundImage = `linear-gradient(rgba(11,8,18,0.65), rgba(11,8,18,0.65)), url(${reader.result})`;
+        alert('تم تعيين خلفية المحادثات بنجاح');
+    };
+    reader.readAsDataURL(file);
+};
+
+// أدوات الأعمال السريعة
+document.getElementById('toolQuickBtnMsg').onclick = () => {
+    document.getElementById('newChatModal').classList.add('open');
+    document.getElementById('extraComposer').style.display = 'block';
+};
+document.getElementById('toolEphemeralMsg').onclick = () => {
+    document.getElementById('newChatModal').classList.add('open');
+    document.getElementById('extraComposer').style.display = 'block';
+    document.getElementById('ephemeralSelect').value = '60';
+};
+
+// النوافذ المنبثقة
+const settingsModal = document.getElementById('settingsModal');
+document.getElementById('openSettingsBtn').onclick = () => settingsModal.classList.add('open');
+document.getElementById('closeSettingsBtn').onclick = () => settingsModal.classList.remove('open');
+
+const newChatModal = document.getElementById('newChatModal');
+document.getElementById('fabNewChat').onclick = () => newChatModal.classList.add('open');
+document.getElementById('closeNewChatBtn').onclick = () => newChatModal.classList.remove('open');
+
+// الاتصال بالسيرفر
+const serverUrlInput = document.getElementById('serverUrlInput');
+const savedServer = localStorage.getItem('zenon_wa_server') || 'http://93.177.64.145:6256';
+serverUrlInput.value = savedServer;
+connectSocket(savedServer);
+
+document.getElementById('saveServerBtn').onclick = () => {
     const url = serverUrlInput.value.trim();
-    if (!url) return alert('يرجى إدخال رابط السيرفر أولاً');
+    if (!url) return;
     localStorage.setItem('zenon_wa_server', url);
-    initSocket(url);
-    sidebar.classList.remove('open');
+    connectSocket(url);
+    settingsModal.classList.remove('open');
 };
 
-function initSocket(url) {
+function connectSocket(url) {
     if (socket) socket.disconnect();
     socket = io(url);
 
-    socket.on('status', (status) => {
-        if (status === 'connected') {
-            connStatus.textContent = 'متصل بواتساب';
-            connStatus.classList.add('online');
-        } else {
-            connStatus.textContent = 'غير متصل';
-            connStatus.classList.remove('online');
-        }
+    socket.on('status', (st) => {
+        if (st === 'connected') connDot.classList.add('online');
+        else connDot.classList.remove('online');
     });
 
     socket.on('pairing-code', (code) => {
-        pairingCodeDisplay.style.display = 'block';
-        pairingCodeDisplay.textContent = code;
+        const box = document.getElementById('pairingCodeDisplay');
+        box.style.display = 'block';
+        box.textContent = code;
     });
 
     socket.on('chats-sync', (chats) => {
         allChats = chats;
-        renderChatsList();
+        renderChats();
         if (activeJid) renderMessages(activeJid);
     });
 
     socket.on('new-message', (msg) => {
-        if (msg.jid === activeJid) {
-            appendMessage(msg);
-        }
+        if (msg.jid === activeJid) renderMessages(activeJid);
+    });
+
+    socket.on('message-deleted-caught', ({ jid }) => {
+        if (jid === activeJid) renderMessages(activeJid);
+    });
+
+    socket.on('status-sync', (statuses) => {
+        const list = document.getElementById('statusList');
+        if (!statuses.length) return;
+        list.innerHTML = statuses.map(s => `
+            <div class="chat-row">
+                <div class="avatar-circle">${s.sender[0]}</div>
+                <div class="chat-row-body">
+                    <div class="chat-row-top">
+                        <span class="chat-row-name">${s.sender}</span>
+                        <span class="chat-row-time">${s.time}</span>
+                    </div>
+                    <div class="chat-row-msg">${s.text}</div>
+                </div>
+            </div>
+        `).join('');
+    });
+
+    socket.on('calls-sync', (calls) => {
+        const list = document.getElementById('callsList');
+        if (!calls.length) return;
+        list.innerHTML = calls.map(c => `
+            <div class="chat-row">
+                <div class="avatar-circle">${c.from[0]}</div>
+                <div class="chat-row-body">
+                    <div class="chat-row-top">
+                        <span class="chat-row-name">${c.from}</span>
+                        <span class="chat-row-time">${c.time}</span>
+                    </div>
+                    <div class="chat-row-msg">${c.isVideo ? '📹 مكالمة فيديو' : '📞 مكالمة صوتية'} (${c.status})</div>
+                </div>
+            </div>
+        `).join('');
     });
 
     socket.on('error', (err) => alert(err));
 }
 
-getCodeBtn.onclick = () => {
-    if (!socket) return alert('اتصل بالسيرفر أولاً من القائمة الجانبية');
-    const phone = phoneInput.value.trim();
-    if (!phone) return alert('أدخل رقم الهاتف مع رمز الدولة');
+document.getElementById('getCodeBtn').onclick = () => {
+    const phone = document.getElementById('phoneInput').value.trim();
+    if (!phone) return alert('أدخل الرقم مع رمز الدولة');
     socket.emit('request-pairing', phone);
 };
 
-startChatBtn.onclick = () => {
-    const num = newRecipientInput.value.replace(/[^0-9]/g, '');
+document.getElementById('startNewChatBtn').onclick = () => {
+    const num = document.getElementById('newPhoneInput').value.replace(/[^0-9]/g, '');
     if (!num) return;
     const jid = `${num}@s.whatsapp.net`;
     if (!allChats.find(c => c.jid === jid)) {
-        allChats.unshift({ jid, name: num, lastMessage: 'محادثة جديدة', time: '', messages: [] });
+        allChats.unshift({ jid, name: num, messages: [], lastMessage: '', time: '' });
     }
+    newChatModal.classList.remove('open');
     openChat(jid, num);
-    newChatBox.style.display = 'none';
-    newRecipientInput.value = '';
 };
 
-function renderChatsList() {
-    const query = searchInput.value.trim().toLowerCase();
-    const filtered = allChats.filter(c =>
-        (c.name || '').toLowerCase().includes(query) ||
-        (c.jid || '').includes(query)
-    );
-    if (filtered.length === 0) return;
-    chatsList.innerHTML = '';
-    filtered.forEach(chat => {
-        const div = document.createElement('div');
-        div.className = `chat-item ${chat.jid === activeJid ? 'active' : ''}`;
-        div.innerHTML = `
-            <div class="chat-avatar">${(chat.name || 'U')[0].toUpperCase()}</div>
-            <div class="chat-meta">
-                <div class="chat-meta-top">
-                    <span class="chat-name">${chat.name}</span>
-                    <span class="chat-time">${chat.time || ''}</span>
-                </div>
-                <div class="chat-preview">${chat.lastMessage || ''}</div>
-            </div>
-        `;
-        div.onclick = () => openChat(chat.jid, chat.name);
-        chatsList.appendChild(div);
+function renderChats() {
+    const q = searchInput.value.toLowerCase();
+    const filtered = allChats.filter(c => {
+        const matchSearch = (c.name || '').toLowerCase().includes(q) || (c.lastMessage || '').toLowerCase().includes(q);
+        if (!matchSearch) return false;
+        if (currentFilter === 'unread') return c.unreadCount > 0;
+        if (currentFilter === 'groups') return c.isGroup;
+        if (currentFilter === 'deleted') return (c.messages || []).some(m => m.isDeleted);
+        return true;
     });
+
+    if (!filtered.length) {
+        chatsList.innerHTML = '<div class="empty-hint">لا توجد محادثات مطابقة.</div>';
+        return;
+    }
+
+    chatsList.innerHTML = filtered.map(c => `
+        <div class="chat-row" onclick="openChat('${c.jid}', '${(c.name || '').replace(/'/g, '')}')">
+            <div class="avatar-circle">${(c.name || 'U')[0].toUpperCase()}</div>
+            <div class="chat-row-body">
+                <div class="chat-row-top">
+                    <span class="chat-row-name">${c.name}</span>
+                    <span class="chat-row-time">${c.time || ''}</span>
+                </div>
+                <div class="chat-row-bottom">
+                    <span class="chat-row-msg">${c.lastMessage || ''}</span>
+                    ${c.unreadCount > 0 ? `<span class="unread-badge">${c.unreadCount}</span>` : ''}
+                </div>
+            </div>
+        </div>
+    `).join('');
 }
 
-function openChat(jid, name) {
+window.openChat = function(jid, name) {
     activeJid = jid;
-    activeChatAvatar.textContent = (name || 'Z')[0].toUpperCase();
-    activeChatName.textContent = name;
-    activeChatJid.textContent = jid.split('@')[0];
-    appContainer.classList.add('chat-active');
-    renderChatsList();
+    document.getElementById('chatHeaderName').textContent = name;
+    document.getElementById('chatHeaderSub').textContent = jid.split('@')[0];
+    document.getElementById('chatHeaderAvatar').textContent = (name || 'U')[0].toUpperCase();
+    document.getElementById('chatScreen').classList.add('open');
+    if (socket) socket.emit('mark-read', jid);
     renderMessages(jid);
-}
+};
+
+document.getElementById('closeChatBtn').onclick = () => {
+    activeJid = null;
+    document.getElementById('chatScreen').classList.remove('open');
+};
 
 function renderMessages(jid) {
     const chat = allChats.find(c => c.jid === jid);
-    messagesArea.innerHTML = '';
-    if (!chat || !chat.messages || chat.messages.length === 0) {
-        messagesArea.innerHTML = '<div class="empty-state">ابدأ المراسلة الآن...</div>';
+    if (!chat || !chat.messages || !chat.messages.length) {
+        messagesContainer.innerHTML = '<div class="empty-hint">لا توجد رسائل بعد.</div>';
         return;
     }
-    chat.messages.forEach(msg => appendMessage(msg));
+
+    messagesContainer.innerHTML = chat.messages.map(m => `
+        <div class="msg-item ${m.fromMe ? 'msg-out' : 'msg-in'} ${m.isDeleted ? 'msg-deleted' : ''}">
+            ${m.isDeleted ? '<span class="deleted-tag">🚫 تم حذف هذه الرسالة من الطرف الآخر</span>' : ''}
+            <div>${m.text}</div>
+            <span class="msg-meta">${m.timestamp}</span>
+        </div>
+    `).join('');
+    messagesContainer.scrollTop = messagesContainer.scrollHeight;
 }
 
-function appendMessage(msg) {
-    const div = document.createElement('div');
-    div.className = `msg-bubble ${msg.fromMe ? 'msg-out' : 'msg-in'}`;
-    div.innerHTML = `
-        <div>${msg.text}</div>
-        <span class="msg-time">${msg.timestamp}</span>
-    `;
-    messagesArea.appendChild(div);
-    messagesArea.scrollTop = messagesArea.scrollHeight;
-}
+document.getElementById('toggleComposerBtn').onclick = () => {
+    const box = document.getElementById('extraComposer');
+    box.style.display = box.style.display === 'none' ? 'block' : 'none';
+};
 
 function sendMessage() {
-    if (!socket) return alert('يرجى ربط السيرفر من القائمة الجانبية أولاً');
-    if (!activeJid) return alert('اختر محادثة أو ابدأ محادثة جديدة أولاً');
-
-    const text = messageInput.value.trim();
-    const buttonText = btnTextInput.value.trim();
-    const buttonUrl = btnUrlInput.value.trim();
+    if (!socket || !activeJid) return;
+    const text = document.getElementById('messageInput').value.trim();
+    const buttonText = document.getElementById('btnTextInput').value.trim();
+    const buttonUrl = document.getElementById('btnUrlInput').value.trim();
+    const ephemeralSeconds = document.getElementById('ephemeralSelect').value;
 
     if (!text) return;
 
     socket.emit('send-message', {
         to: activeJid,
-        text: text,
+        text,
         buttonText: buttonText || null,
-        buttonUrl: buttonUrl || null
+        buttonUrl: buttonUrl || null,
+        ephemeralSeconds: ephemeralSeconds || null
     });
 
-    messageInput.value = '';
-    btnTextInput.value = '';
-    btnUrlInput.value = '';
-    buttonBuilder.style.display = 'none';
+    document.getElementById('messageInput').value = '';
+    document.getElementById('btnTextInput').value = '';
+    document.getElementById('btnUrlInput').value = '';
+    document.getElementById('extraComposer').style.display = 'none';
 }
 
-sendBtn.onclick = sendMessage;
-messageInput.onkeypress = (e) => {
+document.getElementById('sendBtn').onclick = sendMessage;
+document.getElementById('messageInput').onkeypress = (e) => {
     if (e.key === 'Enter') sendMessage();
 };

@@ -11,47 +11,24 @@ const {
 } = require('@whiskeysockets/baileys');
 
 const app = express();
-app.use(cors({ origin: "*" }));
+app.use(cors());
 app.use(express.json());
 
-// مسار فحص سريع للتأكد من عمل السيرفر على OptikLink
 app.get('/', (req, res) => {
-    res.send('Zenon WhatsApp Server is Running on OptikLink!');
+    res.send('Zenon WhatsApp Business Client Server is Running');
 });
 
 const server = http.createServer(app);
 const io = new Server(server, {
-    cors: { origin: "*", methods: ["GET", "POST"] },
-    transports: ['websocket', 'polling']
+    cors: { origin: "*", methods: ["GET", "POST"] }
 });
 
 let sock;
 let connectionStatus = 'disconnected';
-let syncedChats = new Map();
-
-function formatMessage(msg) {
-    const jid = msg.key.remoteJid;
-    const text = msg.message?.conversation ||
-                 msg.message?.extendedTextMessage?.text ||
-                 msg.message?.imageMessage?.caption ||
-                 msg.message?.videoMessage?.caption ||
-                 '📎 وسائط / رسالة تفاعلية';
-
-    const ts = msg.messageTimestamp ? Number(msg.messageTimestamp) * 1000 : Date.now();
-    return {
-        id: msg.key.id,
-        jid,
-        fromMe: Boolean(msg.key.fromMe),
-        sender: msg.pushName || jid.split('@')[0],
-        text,
-        rawTimestamp: ts,
-        timestamp: new Date(ts).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
-    };
-}
-
-function getSortedChats() {
-    return Array.from(syncedChats.values()).sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
-}
+let chatsStore = {};
+let contactsStore = {};
+let statusUpdates = [];
+let callsLog = [];
 
 async function connectToWhatsApp(phoneNumber = null) {
     const { state, saveCreds } = await useMultiFileAuthState('auth_info_zenon');
@@ -62,7 +39,7 @@ async function connectToWhatsApp(phoneNumber = null) {
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
         auth: state,
-        browser: ['Zenon Client', 'Chrome', '122.0.0'],
+        browser: ['Zenon WA', 'Chrome', '122.0.0'],
         syncFullHistory: true
     });
 
@@ -90,134 +67,296 @@ async function connectToWhatsApp(phoneNumber = null) {
         } else if (connection === 'open') {
             connectionStatus = 'connected';
             io.emit('status', 'connected');
-            io.emit('chats-sync', getSortedChats());
+            syncAllToClients();
         }
+    });
+
+    sock.ev.on('contacts.upsert', (contacts) => {
+        for (const c of contacts) {
+            contactsStore[c.id] = c.name || c.notify || c.verifiedName || c.id.split('@')[0];
+            if (chatsStore[c.id]) {
+                chatsStore[c.id].name = contactsStore[c.id];
+            }
+        }
+        syncAllToClients();
     });
 
     sock.ev.on('messaging-history.set', ({ chats, contacts, messages }) => {
         if (contacts) {
             for (const c of contacts) {
-                if (!c.id) continue;
-                const existing = syncedChats.get(c.id) || { jid: c.id, messages: [] };
-                existing.name = c.name || c.notify || existing.name || c.id.split('@')[0];
-                syncedChats.set(c.id, existing);
+                contactsStore[c.id] = c.name || c.notify || c.id.split('@')[0];
             }
         }
         if (chats) {
-            for (const ch of chats) {
-                if (!ch.id || ch.id === 'status@broadcast') continue;
-                const existing = syncedChats.get(ch.id) || { jid: ch.id, messages: [] };
-                existing.name = ch.name || existing.name || ch.id.split('@')[0];
-                syncedChats.set(ch.id, existing);
+            for (const chat of chats) {
+                if (chat.id === 'status@broadcast') continue;
+                if (!chatsStore[chat.id]) {
+                    chatsStore[chat.id] = {
+                        jid: chat.id,
+                        name: contactsStore[chat.id] || chat.name || chat.id.split('@')[0],
+                        isGroup: chat.id.endsWith('@g.us'),
+                        unreadCount: chat.unreadCount || 0,
+                        archived: chat.archived || false,
+                        lastMessage: '',
+                        time: '',
+                        messages: []
+                    };
+                }
             }
         }
         if (messages) {
-            for (const m of messages) {
-                if (!m.message || !m.key.remoteJid || m.key.remoteJid === 'status@broadcast') continue;
-                const formatted = formatMessage(m);
-                const chat = syncedChats.get(formatted.jid) || { jid: formatted.jid, name: formatted.sender, messages: [] };
-                if (!chat.messages.some(x => x.id === formatted.id)) {
-                    chat.messages.push(formatted);
-                    chat.messages.sort((a, b) => a.rawTimestamp - b.rawTimestamp);
-                }
-                const last = chat.messages[chat.messages.length - 1];
-                chat.lastMessage = last.text;
-                chat.time = last.timestamp;
-                chat.lastTs = last.rawTimestamp;
-                syncedChats.set(formatted.jid, chat);
+            for (const msg of messages) {
+                processIncomingMessage(msg, false);
             }
         }
-        io.emit('chats-sync', getSortedChats());
+        syncAllToClients();
     });
 
-    sock.ev.on('messages.upsert', async ({ messages }) => {
+    sock.ev.on('chats.upsert', (chats) => {
+        for (const chat of chats) {
+            if (chat.id === 'status@broadcast') continue;
+            if (!chatsStore[chat.id]) {
+                chatsStore[chat.id] = {
+                    jid: chat.id,
+                    name: contactsStore[chat.id] || chat.name || chat.id.split('@')[0],
+                    isGroup: chat.id.endsWith('@g.us'),
+                    unreadCount: chat.unreadCount || 0,
+                    archived: chat.archived || false,
+                    lastMessage: '',
+                    time: '',
+                    messages: []
+                };
+            }
+        }
+        syncAllToClients();
+    });
+
+    sock.ev.on('call', (calls) => {
+        for (const call of calls) {
+            callsLog.unshift({
+                id: call.id,
+                from: contactsStore[call.from] || call.from.split('@')[0],
+                jid: call.from,
+                isVideo: call.isVideo,
+                status: call.status,
+                time: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
+            });
+        }
+        io.emit('calls-sync', callsLog.slice(0, 50));
+    });
+
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
         for (const msg of messages) {
-            if (!msg.message || msg.key.remoteJid === 'status@broadcast') continue;
-            const formatted = formatMessage(msg);
-            const chat = syncedChats.get(formatted.jid) || { jid: formatted.jid, name: formatted.sender, messages: [] };
-            if (!chat.messages.some(x => x.id === formatted.id)) {
-                chat.messages.push(formatted);
-            }
-            chat.lastMessage = formatted.text;
-            chat.time = formatted.timestamp;
-            chat.lastTs = formatted.rawTimestamp;
-            syncedChats.set(formatted.jid, chat);
-
-            io.emit('new-message', formatted);
-            io.emit('chats-sync', getSortedChats());
+            processIncomingMessage(msg, type === 'notify');
         }
+        syncAllToClients();
     });
+
+    // التقاط حذف الرسائل من الطرف الآخر والاحتفاظ بها كـ "رسالة محذوفة"
+    sock.ev.on('messages.update', (updates) => {
+        for (const { key, update } of updates) {
+            if (update.messageStubType === 1 || update.message === null) {
+                const jid = key.remoteJid;
+                if (chatsStore[jid]) {
+                    const targetMsg = chatsStore[jid].messages.find(m => m.id === key.id);
+                    if (targetMsg && !targetMsg.isDeleted) {
+                        targetMsg.isDeleted = true;
+                        io.emit('message-deleted-caught', { jid, msgId: key.id });
+                    }
+                }
+            }
+        }
+        syncAllToClients();
+    });
+}
+
+function processIncomingMessage(msg, emitLive) {
+    if (!msg.message) return;
+    const jid = msg.key.remoteJid;
+
+    // معالجة الحالات (Updates / Status)
+    if (jid === 'status@broadcast') {
+        const senderJid = msg.key.participant || msg.participant;
+        const caption = msg.message.conversation || msg.message.extendedTextMessage?.text || msg.message.imageMessage?.caption || 'حالة جديدة';
+        statusUpdates.unshift({
+            id: msg.key.id,
+            sender: contactsStore[senderJid] || msg.pushName || (senderJid ? senderJid.split('@')[0] : 'جهة اتصال'),
+            text: caption,
+            time: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
+        });
+        io.emit('status-sync', statusUpdates.slice(0, 40));
+        return;
+    }
+
+    // اكتشاف بروتوكول الحذف الفوري
+    if (msg.message.protocolMessage && msg.message.protocolMessage.type === 0) {
+        const deletedId = msg.message.protocolMessage.key.id;
+        if (chatsStore[jid]) {
+            const targetMsg = chatsStore[jid].messages.find(m => m.id === deletedId);
+            if (targetMsg) {
+                targetMsg.isDeleted = true;
+                io.emit('message-deleted-caught', { jid, msgId: deletedId });
+            }
+        }
+        return;
+    }
+
+    const text = msg.message.conversation ||
+                 msg.message.extendedTextMessage?.text ||
+                 msg.message.imageMessage?.caption ||
+                 msg.message.videoMessage?.caption ||
+                 (msg.message.imageMessage ? '📷 صورة' :
+                 msg.message.videoMessage ? '🎥 فيديو' :
+                 msg.message.audioMessage ? '🎤 رسالة صوتية' :
+                 msg.message.stickerMessage ? '💟 ملصق' : '📎 وسائط');
+
+    const msgTimestamp = msg.messageTimestamp ? Number(msg.messageTimestamp) * 1000 : Date.now();
+    const formattedTime = new Date(msgTimestamp).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+
+    const formattedMsg = {
+        id: msg.key.id,
+        jid: jid,
+        fromMe: msg.key.fromMe,
+        sender: msg.pushName || contactsStore[jid] || jid.split('@')[0],
+        text: text,
+        timestamp: formattedTime,
+        rawTime: msgTimestamp,
+        isDeleted: false
+    };
+
+    if (!chatsStore[jid]) {
+        chatsStore[jid] = {
+            jid,
+            name: contactsStore[jid] || (!msg.key.fromMe && msg.pushName ? msg.pushName : jid.split('@')[0]),
+            isGroup: jid.endsWith('@g.us'),
+            unreadCount: 0,
+            archived: false,
+            lastMessage: text,
+            time: formattedTime,
+            rawTime: msgTimestamp,
+            messages: []
+        };
+    }
+
+    if (!chatsStore[jid].messages.find(m => m.id === formattedMsg.id)) {
+        chatsStore[jid].messages.push(formattedMsg);
+        chatsStore[jid].messages.sort((a, b) => a.rawTime - b.rawTime);
+    }
+
+    const latest = chatsStore[jid].messages[chatsStore[jid].messages.length - 1];
+    chatsStore[jid].lastMessage = latest.text;
+    chatsStore[jid].time = latest.timestamp;
+    chatsStore[jid].rawTime = latest.rawTime;
+
+    if (emitLive) {
+        if (!msg.key.fromMe) chatsStore[jid].unreadCount = (chatsStore[jid].unreadCount || 0) + 1;
+        io.emit('new-message', formattedMsg);
+    }
+}
+
+function syncAllToClients() {
+    const sortedChats = Object.values(chatsStore).sort((a, b) => (b.rawTime || 0) - (a.rawTime || 0));
+    io.emit('chats-sync', sortedChats);
 }
 
 io.on('connection', (socket) => {
     socket.emit('status', connectionStatus);
-    socket.emit('chats-sync', getSortedChats());
+    syncAllToClients();
+    socket.emit('status-sync', statusUpdates);
+    socket.emit('calls-sync', callsLog);
 
     socket.on('request-pairing', (phone) => {
         connectToWhatsApp(phone);
     });
 
+    socket.on('mark-read', (jid) => {
+        if (chatsStore[jid]) {
+            chatsStore[jid].unreadCount = 0;
+            syncAllToClients();
+        }
+    });
+
     socket.on('send-message', async (data) => {
         if (connectionStatus !== 'connected' || !sock) return;
-        const { to, text, buttonText, buttonUrl } = data;
+        const { to, text, buttonText, buttonUrl, ephemeralSeconds } = data;
         const jid = to.includes('@') ? to : `${to.replace(/[^0-9]/g, '')}@s.whatsapp.net`;
 
         try {
             let sentMsg;
+            const options = {};
+            if (ephemeralSeconds && Number(ephemeralSeconds) > 0) {
+                options.ephemeralExpiration = Number(ephemeralSeconds);
+            }
+
             if (buttonText && buttonUrl) {
-                const interactiveText = `${text}\n\n🔗 *${buttonText}:*\n${buttonUrl}`;
+                const interactiveText = `${text}\n\n🔘 *${buttonText}:*\n${buttonUrl}`;
                 sentMsg = await sock.sendMessage(jid, {
                     text: interactiveText,
                     contextInfo: {
                         externalAdReply: {
                             title: buttonText,
-                            body: "اضغط للفتح",
+                            body: ephemeralSeconds ? `رسالة مؤقتة (${ephemeralSeconds}ث)` : "اضغط للفتح",
                             sourceUrl: buttonUrl,
                             mediaType: 1,
                             renderLargerThumbnail: false
                         }
                     }
-                });
+                }, options);
             } else if (buttonText) {
                 sentMsg = await sock.sendMessage(jid, {
                     text: text,
-                    footer: 'Zenon Client',
+                    footer: ephemeralSeconds ? `رسالة مؤقتة` : 'Zenon WA',
                     buttons: [{ buttonId: 'btn_1', buttonText: { displayText: buttonText }, type: 1 }],
                     headerType: 1
-                });
+                }, options);
             } else {
-                sentMsg = await sock.sendMessage(jid, { text });
+                sentMsg = await sock.sendMessage(jid, { text }, options);
             }
 
-            const formatted = {
+            const now = Date.now();
+            const formattedTime = new Date(now).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+            const displayLabel = [
+                text,
+                buttonText ? `[زر: ${buttonText}]` : '',
+                ephemeralSeconds ? `⏳(${ephemeralSeconds}ث)` : ''
+            ].filter(Boolean).join(' ');
+
+            const formattedMsg = {
                 id: sentMsg.key.id,
-                jid,
+                jid: jid,
                 fromMe: true,
                 sender: 'أنا',
-                text: buttonText ? `${text} [زر: ${buttonText}]` : text,
-                rawTimestamp: Date.now(),
-                timestamp: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
+                text: displayLabel,
+                timestamp: formattedTime,
+                rawTime: now,
+                isDeleted: false,
+                isEphemeral: Boolean(ephemeralSeconds)
             };
 
-            const chat = syncedChats.get(jid) || { jid, name: jid.split('@')[0], messages: [] };
-            chat.messages.push(formatted);
-            chat.lastMessage = formatted.text;
-            chat.time = formatted.timestamp;
-            chat.lastTs = formatted.rawTimestamp;
-            syncedChats.set(jid, chat);
+            if (!chatsStore[jid]) {
+                chatsStore[jid] = {
+                    jid,
+                    name: contactsStore[jid] || jid.split('@')[0],
+                    isGroup: jid.endsWith('@g.us'),
+                    unreadCount: 0,
+                    archived: false,
+                    messages: []
+                };
+            }
+            chatsStore[jid].messages.push(formattedMsg);
+            chatsStore[jid].lastMessage = displayLabel;
+            chatsStore[jid].time = formattedTime;
+            chatsStore[jid].rawTime = now;
 
-            io.emit('new-message', formatted);
-            io.emit('chats-sync', getSortedChats());
+            io.emit('new-message', formattedMsg);
+            syncAllToClients();
         } catch (err) {
-            socket.emit('error', 'فشل إرسال الرسالة: ' + err.message);
+            socket.emit('error', 'فشل الإرسال: ' + err.message);
         }
     });
 });
 
 connectToWhatsApp();
 
-// OptikLink يمرر البورت تلقائياً عبر SERVER_PORT أو PORT
 const PORT = process.env.SERVER_PORT || process.env.PORT || 3000;
-server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on port ${PORT}`);
-});
+server.listen(PORT, '0.0.0.0', () => console.log(`Server running on port ${PORT}`));
