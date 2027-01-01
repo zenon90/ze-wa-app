@@ -64,13 +64,19 @@ jobs:
           npx cap add android
           npx capacitor-assets generate --android || true
 
-      - name: Configure Gradle Mirror & HTTP Cleartext Traffic
+      - name: Configure Gradle Mirror and HTTP Cleartext Traffic
         run: |
           sed -i 's/<application/<application android:usesCleartextTraffic="true"/g' android/app/src/main/AndroidManifest.xml
-          sed -i 's/mavenCentral()/maven { url "https:\/\/maven-central.storage-download.googleapis.com\/maven2\/" }
-        mavenCentral()/g' android/build.gradle
-          sed -i 's/mavenCentral()/maven { url "https:\/\/maven-central.storage-download.googleapis.com\/maven2\/" }
-        mavenCentral()/g' android/settings.gradle || true
+          node -e '
+            const fs = require("fs");
+            const mirror = "maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+        mavenCentral()";
+            for (const f of ["android/build.gradle", "android/settings.gradle"]) {
+              if (fs.existsSync(f)) {
+                fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/mavenCentral\(\)/g, mirror));
+              }
+            }
+          '
 
       - name: Build Debug APK
         run: |
