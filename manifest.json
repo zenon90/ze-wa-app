@@ -1,17 +1,16 @@
 {
-  "name": "Zenon WhatsApp Client",
-  "short_name": "Zenon WA",
+  "name": "WhatsApp",
+  "short_name": "WhatsApp",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#090512",
-  "theme_color": "#090512",
+  "background_color": "#0b0812",
+  "theme_color": "#0b0812",
   "orientation": "portrait",
   "icons": [
     {
       "src": "icon.png",
       "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any maskable"
+      "type": "image/png"
     }
   ]
 }

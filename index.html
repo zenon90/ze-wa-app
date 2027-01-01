@@ -11,18 +11,24 @@
 </head>
 <body>
 
-    <!-- الشريط العلوي -->
+    <!-- الشريط العلوي المطابق لواتساب -->
     <header class="wa-topbar">
         <div class="topbar-right">
             <span class="wa-logo-text" id="pageTitle">WhatsApp</span>
-            <span class="conn-dot" id="connDot" title="حالة السيرفر"></span>
+            <span class="conn-dot" id="connDot" title="حالة الاتصال بالسيرفر"></span>
         </div>
         <div class="topbar-left">
-            <button class="icon-action" id="openWallpaperBtn" title="خلفية المحادثات">
+            <button class="icon-action" id="openWallpaperBtn" title="تغيير خلفية المحادثات">
                 <svg viewBox="0 0 24 24" width="21" height="21" stroke="currentColor" stroke-width="2" fill="none">
                     <rect x="3" y="3" width="18" height="18" rx="3"></rect>
                     <circle cx="8.5" cy="8.5" r="1.5"></circle>
                     <polyline points="21 15 16 10 5 21"></polyline>
+                </svg>
+            </button>
+            <button class="icon-action" id="openScheduledTabBtn" title="الرسائل المجدولة">
+                <svg viewBox="0 0 24 24" width="21" height="21" stroke="currentColor" stroke-width="2" fill="none">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
                 </svg>
             </button>
             <button class="icon-action" id="openSettingsBtn" title="الربط والإعدادات">
@@ -38,7 +44,7 @@
     <!-- المحتوى الرئيسي -->
     <main class="wa-main">
 
-        <!-- 1. تبويب الدردشات -->
+        <!-- 1. الدردشات -->
         <section class="tab-view active" id="tab-chats">
             <div class="search-wrap">
                 <div class="search-box">
@@ -46,7 +52,7 @@
                         <circle cx="11" cy="11" r="8"></circle>
                         <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                     </svg>
-                    <input type="text" id="searchInput" placeholder="بحث بالاسم أو الرقم...">
+                    <input type="text" id="searchInput" placeholder="ابحث في المحادثات أو برقم الهاتف...">
                 </div>
             </div>
 
@@ -54,11 +60,11 @@
                 <button class="pill active" data-filter="all">الكل</button>
                 <button class="pill" data-filter="unread">غير مقروءة</button>
                 <button class="pill" data-filter="groups">المجموعات</button>
-                <button class="pill" data-filter="deleted">محذوفة تم التقاطها</button>
+                <button class="pill" data-filter="deleted">محذوفة مسترجعة</button>
             </div>
 
             <div class="chats-list" id="chatsList">
-                <div class="empty-hint">اضغط على النقاط الثلاث بالأعلى لربط سيرفر OptikLink ورقم واتساب.</div>
+                <div class="empty-hint">اضغط على النقاط الثلاث بالأعلى لربط السيرفر ورقم واتساب الأعمال.</div>
             </div>
 
             <button class="fab-btn" id="fabNewChat" title="محادثة جديدة">
@@ -68,65 +74,36 @@
             </button>
         </section>
 
-        <!-- 2. تبويب المكالمات -->
-        <section class="tab-view" id="tab-calls">
-            <div class="section-list" id="callsList">
-                <div class="empty-hint">لا توجد مكالمات مسجلة حالياً.</div>
-            </div>
-        </section>
-
-        <!-- 3. تبويب المستجدات (الحالات) -->
+        <!-- 2. المستجدات -->
         <section class="tab-view" id="tab-updates">
             <div class="section-list" id="statusList">
                 <div class="empty-hint">ستظهر هنا حالات جهات اتصالك فور تحديثها.</div>
             </div>
         </section>
 
-        <!-- 4. تبويب الأدوات والمجدولة -->
-        <section class="tab-view" id="tab-tools">
+        <!-- 3. المجدولة والأدوات -->
+        <section class="tab-view" id="tab-scheduled">
             <div class="tools-container">
-                <div class="tool-card" id="toolQuickBtnMsg">
-                    <div class="tool-icon">🔘</div>
-                    <div class="tool-info">
-                        <h4>إرسال رسالة بأزرار بوت</h4>
-                        <p>إرفاق أزرار تفاعلية (رابط أو رد سريع) مع رسالتك</p>
-                    </div>
+                <div class="section-header-bar">
+                    <h4>الرسائل المجدولة قيد الانتظار</h4>
+                    <button class="small-pill-btn" id="newScheduledFromTabBtn">+ جدولة رسالة</button>
                 </div>
-                <div class="tool-card" id="toolScheduleMsg">
-                    <div class="tool-icon">⏰</div>
-                    <div class="tool-info">
-                        <h4>جدولة رسالة لوقت محدد</h4>
-                        <p>اكتب الرسالة وحدد التاريخ والساعة لإرسالها تلقائياً</p>
-                    </div>
+                <div id="scheduledList">
+                    <div class="empty-hint">لا توجد رسائل مجدولة حالياً.</div>
                 </div>
-                <div class="tool-card" id="toolEphemeralMsg">
-                    <div class="tool-icon">⏳</div>
-                    <div class="tool-info">
-                        <h4>رسالة مؤقتة بأزرار</h4>
-                        <p>تختفي الرسالة تلقائياً لدى المستلم بعد انتهاء المؤقت</p>
-                    </div>
-                </div>
-                <div class="tool-card" id="toolWallpaper">
-                    <div class="tool-icon">🖼️</div>
-                    <div class="tool-info">
-                        <h4>خلفية الشاشة الرئيسية والمحادثات</h4>
-                        <p>تعيين صورة مخصصة كخلفية لتطبيقك</p>
-                    </div>
-                </div>
+            </div>
+        </section>
 
-                <!-- قائمة الرسائل المجدولة قيد الانتظار -->
-                <div class="scheduled-section">
-                    <h4 style="color:#a855f7;margin:10px 4px 6px;">الرسائل المجدولة قيد الانتظار</h4>
-                    <div id="scheduledList">
-                        <div class="empty-hint" style="padding:16px;">لا توجد رسائل مجدولة حالياً.</div>
-                    </div>
-                </div>
+        <!-- 4. المكالمات -->
+        <section class="tab-view" id="tab-calls">
+            <div class="section-list" id="callsList">
+                <div class="empty-hint">لا توجد مكالمات مسجلة حالياً.</div>
             </div>
         </section>
 
     </main>
 
-    <!-- شريط التنقل السفلي -->
+    <!-- شريط التنقل السفلي المطابق لواتساب -->
     <nav class="wa-bottom-nav">
         <button class="nav-item active" data-tab="tab-chats" data-title="WhatsApp">
             <div class="nav-pill">
@@ -135,14 +112,6 @@
                 </svg>
             </div>
             <span>الدردشات</span>
-        </button>
-        <button class="nav-item" data-tab="tab-calls" data-title="المكالمات">
-            <div class="nav-pill">
-                <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none">
-                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path>
-                </svg>
-            </div>
-            <span>المكالمات</span>
         </button>
         <button class="nav-item" data-tab="tab-updates" data-title="المستجدات">
             <div class="nav-pill">
@@ -153,61 +122,133 @@
             </div>
             <span>المستجدات</span>
         </button>
-        <button class="nav-item" data-tab="tab-tools" data-title="الأدوات">
+        <button class="nav-item" data-tab="tab-scheduled" data-title="المجدولة">
             <div class="nav-pill">
                 <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none">
-                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
                 </svg>
             </div>
-            <span>الأدوات</span>
+            <span>المجدولة</span>
+        </button>
+        <button class="nav-item" data-tab="tab-calls" data-title="المكالمات">
+            <div class="nav-pill">
+                <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path>
+                </svg>
+            </div>
+            <span>المكالمات</span>
         </button>
     </nav>
 
-    <!-- شاشة المحادثة الكاملة -->
+    <!-- شاشة المحادثة المفتوحة -->
     <div class="chat-screen" id="chatScreen">
         <header class="chat-topbar">
             <button class="icon-action" id="closeChatBtn">→</button>
             <div class="avatar-circle" id="chatHeaderAvatar">Z</div>
             <div class="chat-header-info">
                 <h4 id="chatHeaderName">الاسم</h4>
-                <span id="chatHeaderSub" dir="ltr">+20...</span>
+                <span id="chatHeaderPhone" dir="ltr">+20...</span>
             </div>
+            <button class="icon-action" id="chatWallpaperBtn" title="خلفية المحادثة">🖼️</button>
         </header>
 
         <div class="messages-container" id="messagesContainer"></div>
 
-        <!-- لوحة إضافة زر + رسالة مؤقتة + جدولة وقت الإرسال -->
-        <div class="extra-composer" id="extraComposer" style="display:none;">
-            <div class="composer-grid">
-                <input type="text" id="btnTextInput" placeholder="نص الزر (مثال: اضغط هنا)">
-                <input type="url" id="btnUrlInput" placeholder="الرابط (اختياري - اتركه فارغاً لزر رد سريع)">
-                <select id="ephemeralSelect">
-                    <option value="">بدون مؤقت اختفاء</option>
-                    <option value="10">تختفي بعد 10 ثوانٍ</option>
-                    <option value="60">تختفي بعد دقيقة</option>
-                    <option value="3600">تختفي بعد ساعة</option>
-                    <option value="86400">تختفي بعد 24 ساعة</option>
-                </select>
-                <div style="display:flex;align-items:center;gap:6px;">
-                    <span style="font-size:0.8rem;color:#a78bfa;white-space:nowrap;">⏰ وقت الإرسال:</span>
-                    <input type="datetime-local" id="scheduleTimeInput" style="flex:1;">
-                </div>
-            </div>
-        </div>
-
+        <!-- شريط الكتابة المطابق لواتساب مع أيقونة الإعدادات المتقدمة -->
         <div class="chat-bottom-bar">
-            <button class="icon-action" id="toggleComposerBtn" title="إرفاق زر أو جدولة وقت">
+            <button class="icon-action" id="openAdvancedSheetBtn" title="إضافة أزرار / قائمة / جدولة / مؤقت">
                 <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none">
                     <rect x="2" y="7" width="20" height="10" rx="5"></rect>
                     <line x1="8" y1="12" x2="16" y2="12"></line>
                 </svg>
             </button>
-            <input type="text" id="messageInput" placeholder="مراسلة">
+            <button class="icon-action" id="openScheduleQuickBtn" title="جدولة وقت الإرسال">
+                <svg viewBox="0 0 24 24" width="21" height="21" stroke="currentColor" stroke-width="2" fill="none">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+            </button>
+            <input type="text" id="messageInput" placeholder="مراسلة...">
             <button class="send-circle-btn" id="sendBtn" title="إرسال">
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
                     <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"></path>
                 </svg>
             </button>
+        </div>
+    </div>
+
+    <!-- لوحة الإعداد المتقدمة المنبثقة (Bottom Sheet: أزرار + قائمة + جدولة + مؤقت مخصص) -->
+    <div class="sheet-overlay" id="advancedSheet">
+        <div class="bottom-sheet">
+            <div class="sheet-handle"></div>
+            <div class="sheet-header">
+                <h3>إعداد رسالة متقدمة (أزرار + جدولة + مؤقت)</h3>
+                <button class="icon-action" id="closeAdvancedSheetBtn">✕</button>
+            </div>
+
+            <div class="sheet-body">
+                <!-- 1. قسم الأزرار التفاعلية -->
+                <div class="sheet-section">
+                    <div class="section-row">
+                        <span class="section-title">🔘 الأزرار التفاعلية (رد سريع / رابط)</span>
+                        <div class="btn-group-mini">
+                            <button class="mini-neon-btn" id="addQuickReplyBtn">+ رد سريع</button>
+                            <button class="mini-neon-btn" id="addUrlBtn">+ زر رابط</button>
+                        </div>
+                    </div>
+                    <div id="dynamicButtonsList" class="dynamic-list"></div>
+                </div>
+
+                <!-- 2. قسم قائمة الأزرار (List Menu) -->
+                <div class="sheet-section">
+                    <div class="section-row">
+                        <span class="section-title">📋 قائمة خيارات منسدلة (List)</span>
+                        <button class="mini-neon-btn" id="addListItemBtn">+ عنصر قائمة</button>
+                    </div>
+                    <input type="text" id="listTitleInput" placeholder="عنوان زر القائمة (مثال: اختر القسم)" style="margin-top:8px;display:none;">
+                    <div id="dynamicListItems" class="dynamic-list"></div>
+                </div>
+
+                <!-- 3. قسم جدولة وقت الإرسال (مسبق أو مخصص) -->
+                <div class="sheet-section">
+                    <span class="section-title">⏰ جدولة وقت الإرسال</span>
+                    <div class="chips-row" id="schedulePresets">
+                        <button type="button" class="preset-chip active" data-sched="now">إرسال فوري</button>
+                        <button type="button" class="preset-chip" data-sched="300">بعد 5 دقائق</button>
+                        <button type="button" class="preset-chip" data-sched="1800">بعد 30 دقيقة</button>
+                        <button type="button" class="preset-chip" data-sched="3600">بعد ساعة</button>
+                        <button type="button" class="preset-chip" data-sched="custom">وقت مخصص ✎</button>
+                    </div>
+                    <input type="datetime-local" id="customScheduleInput" style="display:none;margin-top:8px;">
+                </div>
+
+                <!-- 4. قسم مؤقت الاختفاء التلقائي (مسبق أو مخصص بالثواني/الدقائق) -->
+                <div class="sheet-section">
+                    <span class="section-title">⏳ مؤقت الاختفاء التلقائي (تدمير ذاتي)</span>
+                    <div class="chips-row" id="ephemeralPresets">
+                        <button type="button" class="preset-chip active" data-eph="0">بدون</button>
+                        <button type="button" class="preset-chip" data-eph="10">10 ثوانٍ</button>
+                        <button type="button" class="preset-chip" data-eph="60">دقيقة واحدة</button>
+                        <button type="button" class="preset-chip" data-eph="3600">ساعة</button>
+                        <button type="button" class="preset-chip" data-eph="86400">24 ساعة</button>
+                        <button type="button" class="preset-chip" data-eph="custom">تخصيص ✎</button>
+                    </div>
+                    <div id="customEphemeralBox" style="display:none;margin-top:8px;gap:8px;">
+                        <input type="number" id="customEphValue" placeholder="المدة (رقم)" min="1" style="flex:1;">
+                        <select id="customEphUnit" style="width:120px;">
+                            <option value="1">ثانية</option>
+                            <option value="60">دقيقة</option>
+                            <option value="3600">ساعة</option>
+                            <option value="86400">يوم</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div class="sheet-footer">
+                <button class="primary-btn" id="confirmAdvancedSendBtn">إرسال / جدولة الرسالة الآن</button>
+            </div>
         </div>
     </div>
 
@@ -222,9 +263,7 @@
                 <label>رابط سيرفر OptikLink</label>
                 <input type="text" id="serverUrlInput" dir="ltr" placeholder="http://93.177.64.145:6250">
                 <button class="primary-btn" id="saveServerBtn">حفظ والاتصال</button>
-
                 <hr class="divider">
-
                 <label>ربط واتساب الأعمال (كود 8 أرقام)</label>
                 <input type="tel" id="phoneInput" dir="ltr" placeholder="201117092028">
                 <button class="primary-btn" id="getCodeBtn">طلب كود الربط</button>
@@ -250,6 +289,9 @@
 
     <input type="file" id="wallpaperFileInput" accept="image/*" style="display:none;">
 
+    <script src="state.js"></script>
+    <script src="ui.js"></script>
+    <script src="composer.js"></script>
     <script src="app.js"></script>
 </body>
 </html>
