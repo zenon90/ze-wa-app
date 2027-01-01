@@ -23,6 +23,16 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Create Deterministic Fixed Keystore
         run: |
           mkdir -p ~/.android
@@ -54,15 +64,19 @@ jobs:
           npx cap add android
           npx capacitor-assets generate --android || true
 
-      - name: Enable HTTP Cleartext Traffic in AndroidManifest
+      - name: Configure Gradle Mirror & HTTP Cleartext Traffic
         run: |
           sed -i 's/<application/<application android:usesCleartextTraffic="true"/g' android/app/src/main/AndroidManifest.xml
+          sed -i 's/mavenCentral()/maven { url "https:\/\/maven-central.storage-download.googleapis.com\/maven2\/" }
+        mavenCentral()/g' android/build.gradle
+          sed -i 's/mavenCentral()/maven { url "https:\/\/maven-central.storage-download.googleapis.com\/maven2\/" }
+        mavenCentral()/g' android/settings.gradle || true
 
       - name: Build Debug APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --max-workers=2
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
