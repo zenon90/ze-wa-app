@@ -12,28 +12,37 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Setup Java JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Prepare Web Files and Capacitor Direct to OptikLink HTTP
+      - name: Create Deterministic Fixed Keystore
         run: |
+          mkdir -p ~/.android
+          keytool -genkey -v -keystore ~/.android/debug.keystore             -storepass android -alias androiddebugkey -keypass android             -keyalg RSA -keysize 2048 -validity 10000             -startdate "2024/01/01 00:00:00"             -dname "CN=ZenonWA,O=Zenon,C=EG"
+
+      - name: Prepare Web Assets and Capacitor 6
+        run: |
+          mkdir -p www assets
+          cp -f index.html style.css state.js ui.js composer.js app.js manifest.json sw.js www/ || true
+          [ -f icon.png ] && cp -f icon.png www/ && cp -f icon.png assets/icon.png || true
+          [ -f start.png ] && cp -f start.png www/ && cp -f start.png assets/splash.png && cp -f start.png assets/splash-dark.png || true
+          
           rm -f package.json package-lock.json
-          mkdir -p www
-          cp index.html style.css app.js manifest.json sw.js icon.png start.png www/ 2>/dev/null || true
           npm init -y
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6 @capacitor/assets
+          
           cat << 'EOF' > capacitor.config.json
           {
             "appId": "com.zenon.whatsapp",
-            "appName": "Zenon WA",
+            "appName": "WhatsApp",
             "webDir": "www",
             "server": {
               "url": "http://93.177.64.145:6250",
@@ -41,32 +50,21 @@ jobs:
             }
           }
           EOF
+          
           npx cap add android
-
-      - name: Generate App Icon and Splash Screen
-        run: |
-          mkdir -p assets
-          if [ -f "icon.png" ]; then cp icon.png assets/icon.png; fi
-          if [ -f "start.png" ]; then cp start.png assets/splash.png; fi
           npx capacitor-assets generate --android || true
 
-      - name: Allow Cleartext HTTP Traffic in Android
+      - name: Enable HTTP Cleartext Traffic in AndroidManifest
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/<application/<application android:usesCleartextTraffic="true"/g' "$MANIFEST"
+          sed -i 's/<application/<application android:usesCleartextTraffic="true"/g' android/app/src/main/AndroidManifest.xml
 
-      - name: Create Deterministic Fixed Keystore
-        run: |
-          mkdir -p ~/.android
-          keytool -genkeypair -v -keystore ~/.android/debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Zenon90, OU=Dev, O=Zenon, L=Cairo, S=Giza, C=EG" -startdate "2025/01/01 00:00:00"
-
-      - name: Build Signed APK
+      - name: Build Debug APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Zenon-WhatsApp-APK
